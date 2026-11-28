@@ -140,7 +140,7 @@ Feature: example - how late is it
 
 `<assertions>`:: One or more `<assert that="..." value="..."/>` checks. The tag body (before the child `<assert>` elements) can be used as a description.
 
-`<picture name="after-login" [selector=".data-grid"] [fullPage="true"]/>`:: (tsAdapter + orchestrator) captures a screenshot at that exact point in the step order — viewport by default, a single element with `selector`, or the whole scrollable page with `fullPage`. Saved as a PNG in the run's evidence dir.
+`<picture name="after-login" [adapter="x"] [selector=".data-grid"] [fullPage="true"]/>`:: captures a screenshot at that exact point in the step order — viewport by default, a single element with `selector`, or the whole scrollable page with `fullPage`. Saved as a PNG in the run's evidence dir. In a tsAdapter flow the orchestrator's browser captures it; in an adapter flow `adapter="x"` names the capturer — a plugin adapter's `picture(name, dir, ctx)` hook, or a file adapter dispatched with `args.action="picture"`/`args.dir` that writes the PNG and prints its path.
 
 `<video name="segment">...</video>`:: (tsAdapter + orchestrator) records a video while the enclosed steps run. Steps inside `<video>` execute normally; the orchestrator's `videoStart(name, dir)`/`videoStop(name)` hooks drive the recording (see "Orchestrator contract" below). Saved as `.webm` in the evidence dir.
 

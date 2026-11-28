@@ -234,6 +234,14 @@ also when a step fails), and `videoStop` returns the file it wrote into `dir`,
 which the report lists under `evidence`. Record the live page in place
 (Playwright's `page.screencast.start({ path })`) so state carries across.
 
+`<picture name="…" adapter="x">` in an adapter flow captures a still the same
+way: the engine calls the named adapter's `picture(name, dir, ctx)` hook,
+which writes a PNG into `dir` and returns its path for `evidence`. A
+file-path adapter (no hooks — it runs as a subprocess per step) serves
+`<picture>` through its normal step dispatch instead: the step arrives with
+`args.action="picture"`, `args.dir`, `name` set and `AXN_EVIDENCE_DIR` in the
+environment; it writes the PNG into `dir` and prints the path on stdout.
+
 An adapter that opens something in `run()` — a browser, a session, a child
 process — releases it in the optional `dispose(ctx)`. The engine calls it once
 per flow after the last step, also when a step failed or the run got SIGINT /

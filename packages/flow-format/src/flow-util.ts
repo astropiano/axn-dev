@@ -498,6 +498,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
     return {
       type: "picture",
       name: attrs.name,
+      adapter: attrs.adapter,
       selector: attrs.selector,
       fullPage: attrs.fullPage === "true" || attrs.fullPage === "",
       description: desc || nodeText(child, "picture") || undefined,

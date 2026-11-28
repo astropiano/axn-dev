@@ -114,6 +114,13 @@ export interface FlowAdapter {
   videoStart?(name: string, dir: string, ctx: FlowAdapterContext): Promise<void> | void;
   /** Stop the recording `videoStart` began; returns the file it wrote. */
   videoStop?(name: string, ctx: FlowAdapterContext): Promise<string | void> | string | void;
+  /** `<picture name adapter="x">` in an adapter flow: capture what this
+   * adapter shows — its window, a device screen, a framebuffer — as a PNG
+   * into `dir` and return the written file path (a missing return means
+   * nothing was recorded). Without this hook a `<picture>` there falls back
+   * to a file-path adapter run, else fails the flow; a browser page is the
+   * tsAdapter's job instead. */
+  picture?(name: string, dir: string, ctx: FlowAdapterContext): Promise<string | void> | string | void;
   /** Releases what run() opened (browsers, sessions, child processes).
    * Called once per flow after its last step — also when a step failed or
    * the run was interrupted — after which the instance is dropped, so an

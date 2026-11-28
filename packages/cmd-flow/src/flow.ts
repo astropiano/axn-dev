@@ -825,7 +825,8 @@ Examples:
         !this.servesMessage(s.adapter)) ||
       // custom step tags dispatch to the adapter owning the tag; <repeat>,
       // <metric> and <video> are containers — their children are checked
-      // individually; a <picture> alone needs an orchestrator
+      // individually; a <picture> alone does not make this an adapter flow —
+      // its adapter= is resolved inside the adapter path below
       (s.type !== "script" && s.type !== "message" && s.type !== "assertions" && s.type !== "repeat" &&
         s.type !== "extract" && s.type !== "metric" && s.type !== "video" && s.type !== "picture");
     const anyCustomUnit = (steps: ParsedStep[]): boolean =>
@@ -1189,9 +1190,57 @@ Examples:
           return;
         }
         if (step.type === "picture") {
+          // The screen/window belongs to the adapter, not the engine — same
+          // delegation as <video>: adapter= picks the capturer. A plugin
+          // adapter captures in-process via its picture() hook; a file-path
+          // adapter runs the step through the normal subprocess dispatch —
+          // its persisted env (display vars, tokens) stays intact — and
+          // prints the file it wrote. Everything else needs the tsAdapter's
+          // browser orchestrator.
+          const artifactName = step.name ?? "picture";
+          const adapterName = this.adapterForStep(step);
+          const plugin = adapterName && hasFlowAdapter(adapterName) ? await flowAdapter(adapterName) : undefined;
+          if (plugin) {
+            if (!plugin.picture) {
+              throw new Error(
+                `<picture name="${artifactName}">: adapter '${adapterName}' cannot capture pictures — ` +
+                  `it needs a picture(name, dir, ctx) hook`,
+              );
+            }
+            evidenceDir ??= evidenceDirFor(this._resolvedFilePath!, flow.name);
+            const ctx = this.makeAdapterCtx(flow, step, env, { result: flowResult, scenario: flow.scenarios[0] });
+            const path = await plugin.picture(artifactName, evidenceDir, ctx);
+            if (typeof path === "string") (flowResult.evidence ??= []).push({ kind: "picture", name: artifactName, path });
+            return;
+          }
+          if (adapterName) {
+            evidenceDir ??= evidenceDirFor(this._resolvedFilePath!, flow.name);
+            const shotStep: ParsedStep = {
+              ...step,
+              args: { ...step.args, action: step.args?.action ?? "picture", dir: evidenceDir },
+            };
+            const { exitCode, stdout, stderr } = await this.runExternalAdapter(
+              shotStep,
+              { ...env, AXN_EVIDENCE_DIR: evidenceDir },
+              dirname(this._resolvedFilePath!),
+            );
+            if (exitCode !== 0) {
+              throw new Error(`External adapter '${adapterName}' exited with ${exitCode}: ${stderr || stdout}`);
+            }
+            const path = stdout.trim().split("\n").at(-1);
+            if (path && existsSync(path)) {
+              (flowResult.evidence ??= []).push({ kind: "picture", name: artifactName, path });
+              return;
+            }
+            throw new Error(
+              `External adapter '${adapterName}' produced no picture file — ` +
+                `it must write a PNG into ${evidenceDir} and print its path (printed: '${path ?? ""}')`,
+            );
+          }
           throw new Error(
-            `<picture> evidence requires a browser orchestrator (tsAdapter) — ` +
-              `adapter '${step.adapter ?? "custom"}' steps cannot capture pictures yet`
+            `<picture name="${artifactName}"> evidence needs a capturing adapter — ` +
+              `set adapter= to a plugin adapter with a picture() hook or a file adapter, ` +
+              `or use a browser orchestrator (tsAdapter)`,
           );
         }
         if (step.type === "extract") {
