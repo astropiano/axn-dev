@@ -23,25 +23,22 @@ case "${OSTYPE:-}${MSYSTEM:-}" in
     mkdir -p "$BIN_DIR"
     printf '@echo off\r\nnode "%s" %%*\r\n' "$(cygpath -w "$MAIN_JS")" > "$BIN_DIR/axn-dev.cmd"
     printf '#!/bin/sh\nexec node "%s" "$@"\n' "$(cygpath -m "$MAIN_JS")" > "$BIN_DIR/axn-dev"
-    echo "Linked $BIN_DIR/axn-dev -> $MAIN_JS"
-    if ! command -v axn-dev >/dev/null 2>&1; then
-      echo "Warning: 'axn-dev' is not on PATH. Add $BIN_DIR to your PATH."
-    elif [ "$(command -v axn-dev)" != "$BIN_DIR/axn-dev" ]; then
-      echo "Warning: 'axn-dev' resolves to $(command -v axn-dev), which shadows this link."
-    fi
+    resolved=$(command -v axn-dev)
+    expected="$BIN_DIR/axn-dev"
     ;;
   *)
     chmod +x "$MAIN_JS"
     BIN_DIR="${AXN_DEV_BIN_DIR:-$HOME/.local/bin}"
     mkdir -p "$BIN_DIR"
     ln -sfn "$MAIN_JS" "$BIN_DIR/axn-dev"
-    echo "Linked $BIN_DIR/axn-dev -> $MAIN_JS"
-
     resolved=$(realpath "$(command -v axn-dev)" 2>/dev/null || readlink -f "$(command -v axn-dev)" 2>/dev/null || command -v axn-dev)
-    if ! command -v axn-dev >/dev/null 2>&1; then
-      echo "Warning: 'axn-dev' is not on PATH. Add $BIN_DIR to your PATH."
-    elif [ "$resolved" != "$MAIN_JS" ]; then
-      echo "Warning: 'axn-dev' resolves to $(command -v axn-dev), which shadows this link."
-    fi
+    expected="$MAIN_JS"
     ;;
 esac
+
+echo "Linked $BIN_DIR/axn-dev -> $MAIN_JS"
+if ! command -v axn-dev >/dev/null 2>&1; then
+  echo "Warning: 'axn-dev' is not on PATH. Add $BIN_DIR to your PATH."
+elif [ "$resolved" != "$expected" ]; then
+  echo "Warning: 'axn-dev' resolves to $(command -v axn-dev), which shadows this link."
+fi
