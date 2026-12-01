@@ -47,6 +47,7 @@ import { evaluateScreenshotAssertion } from "./screenshot.js";
 import { evaluateLlmAssertion } from "./llm-judge.js";
 import { AdapterRegistry } from "./adapters/adapterRegistry.js";
 import { loadAxnDevConfig, configSection } from "@axn-dev/core";
+import { CURSOR_OVERLAY_SCRIPT, POINTER_MOTIONS, pointerPath, type PointerMotion } from "@axn-dev/core";
 import { listFlowFiles } from "@axn-dev/flow-format";
 import { runFlowWithPlaywright } from "./pw/pw-runner.js";
 import { expandEnvVars, expandFlowEnv, expandStepArgs } from "./env-expand.js";
@@ -78,7 +79,7 @@ const FLOW_FLAGS = [
   "--report", "--report-format", "--quiet", "-q", "--fail-on-unavailable-metric",
   "--infra", "-i", "--base-url", "--global", "-g", "--workbase", "--auto-port",
   "--port", "--pwd", "-c", "--yes", "-y", "-B", "--runner", "--label",
-  "--metric", "--help", "-h",
+  "--metric", "--pointer", "--help", "-h",
 ];
 
 function stepLabel(step: ParsedStep): string {
@@ -127,6 +128,10 @@ export class FlowCommand implements Command {
   private orchestratorProcesses = new Map<string, OrchestratorProcess>();
   /** --quiet: suppress routine progress output (CI). */
   private quietMode = false;
+  /** --pointer: 'auto' moves hand-like only while a <video> records. */
+  private pointerMode: PointerMotion | "auto" = "auto";
+  /** Nesting depth of <video> blocks running now. */
+  private recordingDepth = 0;
   /** --report-format: 'json' or 'junit'. */
   private reportFormat = "json";
   /** --fail-on-unavailable-metric: error instead of skipping when a
@@ -186,6 +191,10 @@ Options:
   --label <name>          Tag this run's report (report.label + filename):
                           'flow compare -f <file> A B' and 'flow history'
                           address stored runs by label
+  --pointer <motion>      How browser adapters move the mouse: 'auto' (default:
+                          hand-like inside <video>, instant elsewhere), 'human'
+                          or 'instant' everywhere. AXN_DEV_FLOW_CURSOR=off
+                          hides the cursor drawn into recordings (default on)
   --report-format <fmt>   Format for --report: json (default) or junit
                           (JUnit XML for CI test reports, e.g. GitLab)
   --fail-on-unavailable-metric
@@ -394,6 +403,12 @@ Examples:
         autoPort = true;
       } else if (arg === "--no-stop") {
         stopAfter = false;
+      } else if (arg === "--pointer") {
+        const value = args[++i];
+        if (value !== "auto" && !POINTER_MOTIONS.includes(value as PointerMotion)) {
+          throw new Error(`--pointer must be one of auto, ${POINTER_MOTIONS.join(", ")}`);
+        }
+        this.pointerMode = value as PointerMotion | "auto";
       } else if (arg === "--quiet" || arg === "-q") {
         this.quietMode = true;
       } else if (arg === "--fail-on-unavailable-metric") {
@@ -1175,16 +1190,22 @@ Examples:
             );
           }
           evidenceDir ??= evidenceDirFor(this._resolvedFilePath!, flow.name);
-          const ctx = this.makeAdapterCtx(flow, step, env, { result: flowResult, scenario: flow.scenarios[0] });
-          await adapter.videoStart(name, evidenceDir, ctx);
+          // Counted before videoStart, so the adapter can show its cursor from the first frame.
+          this.recordingDepth++;
           try {
-            for (const child of step.children ?? []) {
-              if (scope.stopped) break;
-              await processStep(child, scope);
+            const ctx = this.makeAdapterCtx(flow, step, env, { result: flowResult, scenario: flow.scenarios[0] });
+            await adapter.videoStart(name, evidenceDir, ctx);
+            try {
+              for (const child of step.children ?? []) {
+                if (scope.stopped) break;
+                await processStep(child, scope);
+              }
+            } finally {
+              const path = await adapter.videoStop(name, ctx);
+              if (typeof path === "string") (flowResult.evidence ??= []).push({ kind: "video", name, path });
             }
           } finally {
-            const path = await adapter.videoStop(name, ctx);
-            if (typeof path === "string") (flowResult.evidence ??= []).push({ kind: "video", name, path });
+            this.recordingDepth--;
           }
           return;
         }
@@ -2106,6 +2127,18 @@ Examples:
         this.progress(`    metric '${m.name}': ${m.value}${m.unit ?? ""} (emitted)`);
       },
       log: (message) => this.progress(`    ${message}`),
+      pointer: this.pointerFor(env),
+    };
+  }
+
+  private pointerFor(env: Record<string, string>): FlowAdapterContext["pointer"] {
+    const motion: PointerMotion =
+      this.pointerMode !== "auto" ? this.pointerMode : this.recordingDepth > 0 ? "human" : "instant";
+    const cursorOff = /^(off|false|0|no)$/i.test(env.AXN_DEV_FLOW_CURSOR ?? "");
+    return {
+      motion,
+      path: (from, to) => pointerPath(motion, from, to),
+      ...(cursorOff ? {} : { cursorScript: CURSOR_OVERLAY_SCRIPT }),
     };
   }
 

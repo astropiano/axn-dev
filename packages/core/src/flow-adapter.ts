@@ -36,6 +36,8 @@
  * or their registrations land in a second, invisible registry.
  */
 
+import type { PointerMotion, PointerPoint, PointerSample } from "./pointer.js";
+
 export interface FlowAdapterStep {
   /** XML tag that produced this step ("script", "usermessage", or a custom tag). */
   type: string;
@@ -86,6 +88,21 @@ export interface FlowAdapterContext {
    * (what subprocess adapters must use instead). */
   emitMetric(metric: FlowEmittedMetric): void;
   log(message: string): void;
+  /** How a browser adapter should act for this step: `human` inside a
+   * `<video>` (or everywhere with `--pointer human`) — travel the mouse, type
+   * at a person's pace, navigate by clicks — else `instant`.
+   * Absent on engines older than this field — treat that as `instant`. */
+  pointer?: FlowAdapterPointer;
+}
+
+/** Pointer motion the engine chose for a step; see pointer.ts. */
+export interface FlowAdapterPointer {
+  motion: PointerMotion;
+  /** Samples to replay from `from` to `to` — a single one for `instant`. */
+  path(from: PointerPoint, to: PointerPoint): PointerSample[];
+  /** Browser source drawing a visible cursor: evaluate as `(script)([x, y, pressed])`.
+   * Absent when the run turned the cursor off (AXN_DEV_FLOW_CURSOR=off). */
+  cursorScript?: string;
 }
 
 /** A metric emitted by an adapter — becomes a MetricRecord in the report. */
