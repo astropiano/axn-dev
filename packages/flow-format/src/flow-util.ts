@@ -722,6 +722,16 @@ function stepSearchDirs(flowDir: string, includeSpecs: string[]): string[] {
   return [...new Set(dirs)];
 }
 
+function withActionAdapter(steps: ParsedStep[], adapter: string): ParsedStep[] {
+  return steps.map((s) => {
+    const own =
+      s.type === "script" && !s.adapter && !s.src && s.args?.action !== undefined && s.args?.file === undefined
+        ? { ...s, adapter }
+        : s;
+    return own.children ? { ...own, children: withActionAdapter(own.children, adapter) } : own;
+  });
+}
+
 export type StepRef = { kind: "name"; value: string } | { kind: "file"; value: string };
 
 /** A <step> is a step-file reference when it carries file= (always) or
@@ -931,6 +941,9 @@ export function loadFlowsFromFile(filePath: string): ParsedFlow[] {
         .flatMap((s) => s.assertions ?? []);
     }
     const includeSpecs = collectStepIncludes(parsed, f, orderedDoc, i);
+    // Under <flow adapter="x">, action= names the adapter's action, as it does
+    // with adapter= on the step; a step file stays reachable through file=.
+    if (flow.adapter) flow.steps = withActionAdapter(flow.steps, flow.adapter);
     flow.steps = expandStepRefs(flow.steps, flowDir, includeSpecs);
     // <flow adapter="x"> — default step adapter: adapter-less script steps
     // use it, including those inside <repeat>/<metric>/<video>, which would

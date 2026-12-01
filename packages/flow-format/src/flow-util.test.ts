@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { join, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { loadFlowsFromFile, parseFlow, isEvidencePathAllowed, evidenceDirFor, parseMetricLine, extractEmittedMetrics } from "./flow-util.js";
@@ -455,6 +455,27 @@ describe("<flow adapter> — default step adapter", () => {
     // usermessage + custom tags unaffected
     expect(steps[3].adapter).toBeUndefined();
     expect(steps[4].adapter).toBeUndefined();
+  });
+});
+
+describe("<flow adapter> — action= steps", () => {
+  it("routes action= to the flow adapter, also inside <video>, while file= still loads a step file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-adapter-action-"));
+    mkdirSync(join(dir, "steps"));
+    writeFileSync(join(dir, "steps", "shared.xml"), `<step adapter="other" action="x"/>`);
+    const file = join(dir, "f.xml");
+    writeFileSync(
+      file,
+      `<flows><flow name="f" adapter="my-adapter"><steps>
+         <step action="provision" timeout="5"/>
+         <video name="v"><step action="login"/></video>
+         <step file="steps/shared.xml"/>
+       </steps></flow></flows>`,
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.steps[0]).toMatchObject({ adapter: "my-adapter", args: { action: "provision", timeout: "5" } });
+    expect(flow.steps[1].children?.[0]).toMatchObject({ adapter: "my-adapter", args: { action: "login" } });
+    expect(flow.steps[2]).toMatchObject({ adapter: "other", args: { action: "x" } });
   });
 });
 
