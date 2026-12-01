@@ -7,6 +7,9 @@ import { FlowCommand } from "./flow.js";
 
 const TMP = join(tmpdir(), "axn-flow-adapter-video-test-" + process.pid);
 const events: string[] = [];
+const motions: string[] = [];
+const cursors: string[] = [];
+let startMotion: string | undefined;
 
 function writeFlow(name: string, inner: string): string {
   const file = join(TMP, name);
@@ -31,13 +34,16 @@ beforeAll(() => {
     load: (): FlowAdapter => {
       let target = "";
       return {
-        run: (step) => {
+        run: (step, ctx) => {
           const what = step.args?.do ?? "?";
           events.push(`run:${what}`);
+          motions.push(`${what}:${ctx.pointer?.motion}`);
+          cursors.push(ctx.pointer?.cursorScript ? "cursor" : "none");
           if (what === "fail") throw new Error("boom");
           return `DID ${what}`;
         },
-        videoStart: (name, dir) => {
+        videoStart: (name, dir, ctx) => {
+          startMotion = ctx.pointer?.motion;
           target = join(dir, `${name}.webm`);
           events.push(`start:${name}`);
         },
@@ -54,6 +60,9 @@ beforeAll(() => {
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 afterEach(() => {
   events.length = 0;
+  motions.length = 0;
+  cursors.length = 0;
+  delete process.env.AXN_DEV_FLOW_CURSOR;
 });
 
 describe("<video> in an adapter flow", () => {
@@ -90,5 +99,41 @@ describe("<video> in an adapter flow", () => {
     const file = writeFlow("video-none.xml", `<video name="v"><step adapter="no-video" do="x"/></video>`);
     await expect(new FlowCommand().execute(["-f", file])).rejects.toThrow();
     expect(latestFlow().error).toMatch(/adapter 'no-video' cannot record video/);
+  });
+});
+
+describe("pointer motion handed to adapters", () => {
+  const flow = () =>
+    writeFlow(
+      "pointer.xml",
+      `<step adapter="video-rec" do="before"/>
+       <video name="v"><step adapter="video-rec" do="inside"/></video>
+       <step adapter="video-rec" do="after"/>`,
+    );
+
+  it("moves hand-like only while a <video> records, by default", async () => {
+    await new FlowCommand().execute(["-f", flow()]);
+    expect(motions).toEqual(["before:instant", "inside:human", "after:instant"]);
+    expect(startMotion).toBe("human");
+  });
+
+  it("draws the cursor by default and not with AXN_DEV_FLOW_CURSOR=off", async () => {
+    await new FlowCommand().execute(["-f", flow()]);
+    expect(cursors).toEqual(["cursor", "cursor", "cursor"]);
+    cursors.length = 0;
+    process.env.AXN_DEV_FLOW_CURSOR = "off";
+    await new FlowCommand().execute(["-f", flow()]);
+    expect(cursors).toEqual(["none", "none", "none"]);
+  });
+
+  it.each(["human", "instant"])("--pointer %s applies everywhere", async (mode) => {
+    await new FlowCommand().execute(["-f", flow(), "--pointer", mode]);
+    expect(motions).toEqual([`before:${mode}`, `inside:${mode}`, `after:${mode}`]);
+  });
+
+  it("rejects an unknown --pointer value", async () => {
+    await expect(new FlowCommand().execute(["-f", flow(), "--pointer", "wobbly"])).rejects.toThrow(
+      /--pointer must be one of auto, instant, human/,
+    );
   });
 });
