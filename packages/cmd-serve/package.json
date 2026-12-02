@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/cmd-serve",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "axn-dev serve command — proxy server with dashboard and scenario/flow management",
   "type": "module",
   "exports": {
