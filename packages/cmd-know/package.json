@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/cmd-know",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "axn-dev know command — local BM25/vector knowledge index",
   "type": "module",
   "exports": {

@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/core",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Axn-dev core library — command interface, registry, plugin loader, scenario/workspace utilities",
   "type": "module",
   "exports": {
