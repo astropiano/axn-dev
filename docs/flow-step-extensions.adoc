@@ -311,10 +311,18 @@ expansion as step arguments.
 </flow>
 ----
 
-*Resolution, nearest first:*
+*Resolution.* The rule axn-dev already follows: what is set for the run beats
+what is written down, and among written things the nearest wins. Repo roots
+(`--repo-root` > shell env var > config, `util/config.ts:519-547`), flow and
+scenario dirs (`$AXN_FLOW_DIRS` > repo config > global config > default,
+`util/config.ts:244-245`), the base URL (`--base-url` > `url=` > `base-url=`,
+`flow.adoc:705`) and the trace (`--trace` > `<video trace>` > `flow.trace` >
+off, `flow.adoc:511-513`) all resolve that way. Settings, highest first:
 
 . `--set <section>.<key>=<value>` on the command line (`axn-dev flow` and the
-  plugin's own commands), for one run;
+  plugin's own commands): this run;
+. the environment variable `AXN_<SECTION>__<KEY>` (`__` per nesting level, e.g.
+  `AXN_RECAST__VOICEOVER__VOICE`): this shell, like `AXN_FLOW_DIRS`;
 . `<prefix-settings>` on the step;
 . in each enclosing container, innermost first;
 . in the `<flow>`;
@@ -322,8 +330,14 @@ expansion as step arguments.
 . the section in `~/.axn-dev/config.yaml`;
 . the plugin's defaults.
 
+`${VAR:-default}` inside a settings value is the flow author deferring to the
+environment on purpose; it resolves within its own scope and does not change
+the order.
+
 Core does the merge, so every plugin resolves the same way:
-`ctx.settings(section)` returns the merged object for the current step.
+`ctx.settings(section)` returns the merged object for the current step, and a
+plugin falls back to its own default for any key nobody set. `flow.trace`
+can later move onto the same resolver.
 
 * *Secrets stay in the environment* (`OPENAI_API_KEY`). A settings element is
   for values that may appear in a flow file and a report.
@@ -462,7 +476,8 @@ the drawn cursor under a crop-zoom.
   fails marks it failed.
 * `<recast-settings>` in `<video>` is not dispatched as a step.
 * `ctx.settings()`: a step's element beats the video's, the video's beats the
-  flow's, the flow's beats `config.yaml`, and `--set` beats them all; dotted
+  flow's, the flow's beats `config.yaml`, `AXN_<SECTION>__<KEY>` beats every
+  file, and `--set` beats them all; dotted
   attributes land on nested keys; `${VAR:-default}` is expanded.
 * An unknown prefixed attribute on `<flow>` fails and names `<prefix-settings>`.
 * Step file plus caller: per-tag replacement, inheritance, removal by an empty
