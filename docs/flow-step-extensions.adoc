@@ -211,7 +211,7 @@ accepts only a quoted name, `flow-gherkin.ts:584-589`, which also leaves PR
 [source,gherkin]
 ----
 * video "flip-image" trace=true size=1920x1080:
-  * recast-settings voice=nova out="dist/videos/{flow}/{video}.mp4"
+  * recast-settings voiceover.voice=nova output="dist/videos/{flow}/{video}.mp4"
   Given step "jcrLogin" desc="Log in to AdminCentral"
   And step "selectItem" path=/insurance-veritaz/car.jpg desc="Select the car photo"
     * zoom level=1.6 hold=true
