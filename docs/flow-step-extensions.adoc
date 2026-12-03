@@ -173,8 +173,12 @@ for adapters:
 |===
 
 And on `<video>`: `size="1920x1080"`, default `flow.video.size` in
-`config.yaml`, passed to `page.screencast.start({ size })`. Without it the
-screencast records at 800×450, which any zoom upscales visibly.
+`config.yaml`. `mgnl-base` already records at the page's viewport (1440×900
+headless), but `pw-spec.ts:391` uses the screencast default of 800×450. Zoom
+needs headroom: recast warned that 1440×900 at zoom 1.8 is upscaled 2.4× for
+1080p output. A trace with DOM snapshots is large (104 MB for a 25 s
+recording); recast only needs the action events, so `<video trace>` should
+default to `snapshots: false` once it is used for rendering.
 
 === Step files
 
@@ -299,7 +303,15 @@ Render options, highest first: `axn-dev recast` flags > `<recast-render>` >
 recast:
   render: manual                         # or after-flow
   output: dist/videos/{flow}/{video}.mp4 # optional stable copy
-  voiceover: { provider: openai, voice: nova }
+  voiceover:
+    provider: openai                     # openai | elevenlabs | polly | none
+    voice: nova
+    model: gpt-4o-mini-tts
+    speed: 1.0
+    instructions: "Warm, confident product-demo voice."
+    language: en-US
+    normalize: true
+    cache: true                          # ~/.axn-dev/cache/recast-tts
   speed: { idle: 3 }
   cursorOverlay: false
   render-options: { format: mp4, resolution: 1080p, embedSubtitles: true }
@@ -308,8 +320,11 @@ recast:
 When and where:
 
 * The flow records evidence only. `axn-dev recast <evidence-dir | report.json>
-  [--video <name>] [--out <path>] [--voice …]` renders later, any number of
-  times, without re-running the flow; recast caches TTS by text and voice.
+  [--video <name>] [--out <path>] [--provider …] [--voice …] [--model …]
+  [--tts-speed …] [--instructions …]` renders later, any number of times,
+  without re-running the flow. recast caches TTS only when given a `cacheDir`
+  (`voiceover/providers/openai.ts:17-22`); the plugin sets
+  `~/.axn-dev/cache/recast-tts`.
   `render: after-flow` renders when the flow ends; a render failure is a
   warning.
 * The result always lands in the evidence folder
@@ -336,9 +351,20 @@ Probe on 2026-12-03, playwright-core 1.64.1, playwright-recast `4caf0b9`
   9.4 s into 5.64 s. Frames at 1.45 s, 1.75 s and 5.2 s show screencast and
   trace in sync without an offset.
 * `intro()`/`outro()` need a video file; text cards exist only in `renderSuite`.
+* Narration text: step descriptions make good captions but clipped speech, so
+  `<recast-narrate>` (spoken text) is worth having from the start.
 
-Not verified: TTS, `burnSubtitles` (the local `ffmpeg` has no `ass` filter),
-`embedSubtitles`, `enrichZoomFromReport` with edit-list zooms, recast's
+On the real sales demo (`stories/ai-image-editor-flip.xml` with `trace="true"`,
+spike branch `local/recast-spike` in axn-dev-mgnl writing the markers from
+`mgnl-base`): the flow passed; the silent render turned 32 s into 16.2 s with
+six cues, nine click ripples and both zooms on the pointer's target; the
+OpenAI render (`nova`, `gpt-4o-mini-tts`) spoke six lines, froze the video in
+six places (+5.6 s) so no line is cut, and wrote 1920×1080 h264 + AAC + a
+`mov_text` subtitle track. A re-render with the same voice made no TTS call;
+`--voice onyx` overrode the config.
+
+Not verified: `burnSubtitles` (the local `ffmpeg` has no `ass` filter),
+`enrichZoomFromReport` with edit-list zooms, recast's
 scene grouping with `tracingGroup` parents (`narration-subtitles.ts:102` looks
 for `test.step`, so `highlight duration="narration"` may lose its scope), and
 the drawn cursor under a crop-zoom.
