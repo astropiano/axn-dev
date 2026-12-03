@@ -233,6 +233,13 @@ adapter flow by implementing `videoStart(name, dir, ctx)` and
 also when a step fails), and `videoStop` returns the file it wrote into `dir`,
 which the report lists under `evidence`. Record the live page in place
 (Playwright's `page.screencast.start({ path })`) so state carries across.
+Inside the block `ctx.recording` is set; when `ctx.recording.trace` is true
+(`--trace`, `<video trace="true">` or `flow.trace` in config), also start a
+Playwright trace in `videoStart` (`context.tracing.start({ screenshots: true,
+snapshots: true })`), stop it into `dir` in `videoStop`, and return
+`{ video, trace }` instead of the bare path. An adapter that ignores it keeps
+working: the engine warns that no trace was written. The engine writes the
+captions (`<video>.srt`, one cue per described step) itself.
 
 An adapter that opens something in `run()` — a browser, a session, a child
 process — releases it in the optional `dispose(ctx)`. The engine calls it once

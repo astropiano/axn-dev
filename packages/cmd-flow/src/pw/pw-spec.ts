@@ -25,6 +25,7 @@ import {
 import { evaluateScreenshotAssertion } from "../screenshot.js";
 import { evaluateLlmAssertion } from "../llm-judge.js";
 import { extractEmittedMetrics, type MetricRecord } from "@axn-dev/flow-format";
+import { CaptionTrack, writeCaptions } from "../captions.js";
 
 interface PwAssertion {
   that: string;
@@ -41,6 +42,7 @@ interface PwAssertion {
 
 interface PwUnit {
   type: string;
+  trace?: boolean; // video: also write a Playwright trace of the segment
   description?: string;
   value?: string;
   src?: string; // absolute path for script steps
@@ -383,16 +385,24 @@ test(payload.name, async ({ page }, testInfo) => {
           // Record the live page in place: no second browser context, so page state (an open
           // dialog, a logged-in session) carries into and out of the segment, and steps or
           // pictures after </video> see the page exactly as the recording left it.
-          const target = join(payload.evidenceDir, `${slug(u.name ?? "video")}.webm`);
+          const name = u.name ?? "video";
+          const target = join(payload.evidenceDir, `${slug(name)}.webm`);
+          const traceTarget = join(payload.evidenceDir, `${slug(name)}.zip`);
           await pg.screencast.start({ path: target });
+          if (u.trace) await pg.context().tracing.start({ screenshots: true, snapshots: true, title: name });
+          const captions = new CaptionTrack();
           try {
             for (const inner of u.children ?? []) {
-              await runUnit(inner, i, pg);
+              await captions.time(inner.description, () => runUnit(inner, i, pg));
             }
           } finally {
             await pg.screencast.stop();
-            await testInfo.attach(u.name ?? "video", { path: target, contentType: "video/webm" });
-            evidence.push({ kind: "video", name: u.name ?? "video", path: target, stepIndex: i });
+            if (u.trace) await pg.context().tracing.stop({ path: traceTarget });
+            await testInfo.attach(name, { path: target, contentType: "video/webm" });
+            evidence.push({ kind: "video", name, path: target, stepIndex: i });
+            const srt = writeCaptions(target, captions.cues);
+            if (srt) evidence.push({ kind: "captions", name, path: srt, stepIndex: i });
+            if (u.trace) evidence.push({ kind: "trace", name, path: traceTarget, stepIndex: i });
           }
           break;
         }
