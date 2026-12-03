@@ -348,6 +348,44 @@ can later move onto the same resolver.
   an error that points at `<prefix-settings>`; the `ctx.flow` comment is
   corrected.
 
+=== Preflight
+
+Today a mistake in a flow shows when its step runs: `validateFlow()`
+(`flow-validation.ts:155`) checks only structure at load time, stops at the
+first problem, and has no plugin hook, and an unknown `action=` fails at run
+time, which for the sales demo can follow a 30-minute stack start.
+
+Preflight runs after load and `validateFlow`, before anything costly (scenario
+start, browser, TTS), and on its own as `axn-dev flow --check`. Core collects
+every issue (`error | warning`, where, message, hint); errors abort before the
+scenario starts, warnings print, `--strict` turns warnings into errors.
+
+Two layers:
+
+. *Declarative, checked by core.* A plugin declares its settings keys with a
+  type and the scopes where each is allowed; core rejects typos, wrong types
+  and wrong scopes with the same messages for every plugin:
++
+[source,ts]
+----
+settings: {
+  "voiceover.provider": { enum: ["openai", "elevenlabs", "polly", "none"], scopes: ["flow", "video", "step"] },
+  "voiceover.voice":    { type: "string", scopes: ["flow", "video", "step"] },
+  "render.resolution":  { enum: ["720p", "1080p", "1440p", "4k"], scopes: ["flow", "video"] },
+  "output":             { type: "string", scopes: ["flow", "video"] },
+}
+----
+. *Semantic, in plugin code:* `preflight(ctx) => PreflightIssue[]`, given every
+  element the plugin claimed with its scope and path
+  (`flow > video "flip-image" > step 4 "clickAction"`), the settings resolved
+  there, and the *names* of the environment variables that are set, never
+  their values.
+
+Users of the hook besides step extensions: adapters (unknown `action=`,
+missing required args such as `selectItem` without `path`), and core itself
+(a prefixed element with no plugin installed, an unknown prefixed attribute on
+`<flow>`, extension elements in an orchestrator flow).
+
 === The recast plugin (`axn-dev-recast`)
 
 Claims the prefix `recast`. It adds what the engine does not do: voiceover and
@@ -374,6 +412,21 @@ intro and outro, burned-in subtitles.
 | `<recast-settings …/>`
 | render and voiceover settings for the flow, a video or a step (see Settings)
 |===
+
+*Voices per line.* recast takes one TTS provider per video
+(`.voiceover(provider)`, `pipeline.ts:218`), but calls it once with all lines
+in order (`synthesize(texts[])`, `types/voiceover.ts:47`) and resamples
+segments of different formats (`voiceover-processor.ts:149-152`). The plugin
+therefore passes a routing provider: each narration line resolves its own
+`voiceover.*` settings (step, containers, flow, …) and lines with the same
+provider, voice, model, speed and instructions share one underlying provider.
+A video may change narrator, on purpose (dialogue, a quoted persona, a language
+switch); this is not limited. Preflight lists each video's narrators as
+information, so a voice inherited from a reused step file is visible.
+
+Recast preflight rules: `voiceover.provider` needs its key in the environment
+(`OPENAI_API_KEY`, …); `render.burnSubtitles` needs an `ffmpeg` with the `ass`
+filter; `render.*` and `output` are allowed on the flow and on a video only.
 
 The engine's own capabilities are not re-exposed: the human pointer draws the
 cursor (`cursorOverlay` stays off by default), types and paces; captions come
@@ -447,7 +500,8 @@ six cues, nine click ripples and both zooms on the pointer's target; the
 OpenAI render (`nova`, `gpt-4o-mini-tts`) spoke six lines, froze the video in
 six places (+5.6 s) so no line is cut, and wrote 1920×1080 h264 + AAC + a
 `mov_text` subtitle track. A re-render with the same voice made no TTS call;
-`--voice onyx` overrode the config.
+`--voice onyx` overrode the config. A routing provider spoke lines 1-3 as
+`nova` and 4-6 as `onyx` at 1.1 in one video, with the same six freezes.
 
 Not verified: `burnSubtitles` (the local `ffmpeg` has no `ass` filter),
 `enrichZoomFromReport` with edit-list zooms, recast's
@@ -459,7 +513,8 @@ the drawn cursor under a crop-zoom.
 
 . *PR A, core:* `childArgs`, the dispatch, `FLOW_RESERVED_CHILD_TAGS`, prefixed
   extension tags, the step-extension registry with `check`/`observe`,
-  settings elements with `ctx.settings()` and `--set`, the step-file merge, Gherkin child lines and block attributes; adapter flows and
+  settings elements with `ctx.settings()` and `--set`, preflight with
+  `--check` and declared settings schemas, the step-file merge, Gherkin child lines and block attributes; adapter flows and
   `runner="pw"`.
 . *PR B, core:* `ctx.recording.startedAt`/`mark`/`boxOf`, `<video size>`,
   `<zoom>`/`<cut>`/`<speed>`, `<video>.edit.json`, the optional ffmpeg render.
@@ -480,6 +535,11 @@ the drawn cursor under a crop-zoom.
   file, and `--set` beats them all; dotted
   attributes land on nested keys; `${VAR:-default}` is expanded.
 * An unknown prefixed attribute on `<flow>` fails and names `<prefix-settings>`.
+* Preflight: a settings key outside its declared scopes, a typo and a wrong type
+  are all reported in one run, before the scenario starts; `--check` runs
+  nothing else; `--strict` fails on a warning.
+* Two voices in one video: each narration line reaches the provider its scope
+  resolved to, in order.
 * Step file plus caller: per-tag replacement, inheritance, removal by an empty
   element.
 * A step's description excludes child-element text.
