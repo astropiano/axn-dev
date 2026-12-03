@@ -55,6 +55,8 @@ import { runFlowWithPlaywright } from "./pw/pw-runner.js";
 import { expandEnvVars, expandFlowEnv, expandStepArgs } from "./env-expand.js";
 import { combineGates, terminalGate, type RunObserver, type StepGate } from "./interactive.js";
 import { LiveSession } from "./live-session.js";
+import { SettingsResolver, adapterView, formatIssue, preflightBlocks, preflightFlow, runRecordingStop, runWithExtensions, splitElements, type ScopeSettings } from "./step-extensions.js";
+import { parseSetFlags } from "@axn-dev/core";
 import { parsePort, resolveInteractivePort, startInteractiveHost, type InteractiveHost } from "./interactive-host.js";
 
 /**
@@ -81,7 +83,7 @@ const FLOW_FLAGS = [
   "--report", "--report-format", "--quiet", "-q", "--fail-on-unavailable-metric",
   "--infra", "-i", "--base-url", "--global", "-g", "--workbase", "--auto-port",
   "--port", "--pwd", "-c", "--yes", "-y", "-B", "--runner", "--label",
-  "--metric", "--pointer", "--trace", "--no-trace", "--help", "-h",
+  "--metric", "--pointer", "--trace", "--no-trace", "--set", "--check", "--strict", "--help", "-h",
 ];
 
 function stepLabel(step: ParsedStep): string {
@@ -140,6 +142,10 @@ export class FlowCommand implements Command {
   private traceFlag: boolean | null = null;
   /** `flow.trace` in config.yaml: the default when neither flag nor flow decides. */
   private traceConfig = false;
+  /** config.yaml, `--set` and the scopes behind `ctx.settings(section)`. */
+  private settingsResolver = new SettingsResolver(() => undefined);
+  /** `<x-settings>` of the flow and the containers running now, outermost first. */
+  private settingsScopes: (ScopeSettings | undefined)[] = [];
   /** --report-format: 'json' or 'junit'. */
   private reportFormat = "json";
   /** --fail-on-unavailable-metric: error instead of skipping when a
@@ -187,6 +193,11 @@ Options:
                           PageDown, Space, S, R). Port: this flag, else
                           AXN_DEV_INTERACTIVE_PORT, else interactive.port in
                           config, else a free one. Terminal keys keep working
+  --set <s.key=value>     Set a plugin setting for this run (repeatable); beats
+                          AXN_<S>__<KEY>, <s-settings> in the flow and config.yaml
+  --check                 Run the preflight checks only: settings, elements no
+                          plugin claims, plugins' and adapters' own checks
+  --strict                Preflight warnings fail the run too
   --clean-start           Stop and remove volumes before starting the flow
   -y, --yes               Skip confirmation prompts (for --clean-start)
   --no-stop               Do not stop scenarios after the run
@@ -366,6 +377,9 @@ Examples:
     let interactiveUiPort: number | null = null;
     let liveSession: LiveSession | null = null;
     let liveSessionPort = 0;
+    const setFlags: string[] = [];
+    let checkOnly = false;
+    let strict = false;
 
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
@@ -421,6 +435,14 @@ Examples:
           throw new Error(`--pointer must be one of auto, ${POINTER_MOTIONS.join(", ")}`);
         }
         this.pointerMode = value as PointerMotion | "auto";
+      } else if (arg === "--set") {
+        const value = args[++i];
+        if (!value) throw new Error("--set requires <section>.<key>=<value>");
+        setFlags.push(value);
+      } else if (arg === "--check") {
+        checkOnly = true;
+      } else if (arg === "--strict") {
+        strict = true;
       } else if (arg === "--trace") {
         this.traceFlag = true;
       } else if (arg === "--no-trace") {
@@ -492,6 +514,31 @@ Examples:
     }
 
     this.warnForDeployments(selectedFlows, { infra, baseUrlFlag, portFlag, autoPort, stopAfter });
+
+    this.settingsResolver = new SettingsResolver(
+      (section) => configSection<Record<string, unknown>>(axnConfig, section),
+      parseSetFlags(setFlags),
+    );
+    // Before any scenario starts: a flow that cannot work fails here, not halfway.
+    const issues = [];
+    for (const flow of selectedFlows) {
+      issues.push(...await preflightFlow(flow, {
+        runs: this.flowEngine(flow, baseUrlFlag).kind,
+        adapterFor: (step) => this.adapterForStep(step),
+        env: this.expandEnvVars({ ...(process.env as Record<string, string>), ...flow.env }),
+        resolver: this.settingsResolver,
+      }));
+    }
+    for (const issue of issues) {
+      if (issue.severity !== "info" || checkOnly) console.error(formatIssue(issue));
+    }
+    const blocked = preflightBlocks(issues, strict);
+    if (checkOnly) {
+      if (blocked) throw new Error("preflight failed");
+      console.log(`preflight: ${selectedFlows.length} flow(s) OK`);
+      return;
+    }
+    if (blocked) throw new Error("preflight failed — fix the errors above, or run with --check to see them alone");
 
     if (interactive) {
       if (manual) throw new Error("--interactive cannot be used with --manual");
@@ -853,35 +900,14 @@ Examples:
     portFlag: number | null = null,
     deployUrl: string | null = null
   ): Promise<FlowResult[]> {
-    const isCustomUnit = (s: ParsedStep) =>
-      // <script adapter="x"> routed to a non-message adapter (plugin or file)
-      (s.type === "script" &&
-        !!s.adapter &&
-        s.adapter !== "tsAdapter" &&
-        !this.servesMessage(s.adapter)) ||
-      // custom step tags dispatch to the adapter owning the tag; <repeat>,
-      // <metric> and <video> are containers — their children are checked
-      // individually; a <picture> alone needs an orchestrator
-      (s.type !== "script" && s.type !== "message" && s.type !== "assertions" && s.type !== "repeat" &&
-        s.type !== "extract" && s.type !== "metric" && s.type !== "video" && s.type !== "picture");
-    const anyCustomUnit = (steps: ParsedStep[]): boolean =>
-      steps.some((s) => isCustomUnit(s) || anyCustomUnit(s.children ?? []));
-    const hasCustomAdapterStep = anyCustomUnit(flow.steps);
-    // Scenario-less flow with an explicit deployment target — a synthetic
-    // tsAdapter scenario carries the URL; orchestrator/readiness can come
-    // from the <flow> attributes. Not for a flow of plugin-adapter steps:
-    // the adapter path below resolves the deployment URL itself.
-    const tsScenario =
-      flow.scenarios.find((s) => s.adapter === "tsAdapter") ??
-      (flow.scenarios.length === 0 && !hasCustomAdapterStep && (deployUrl ?? flow.baseUrl)
-        ? { name: "deployment", service: "", adapter: "tsAdapter", readiness: [] }
-        : undefined);
+    const engine = this.flowEngine(flow, deployUrl);
+    const tsScenario = engine.kind === "browser" ? engine.scenario : undefined;
     if (tsScenario) {
       if (this.gate) throw new Error("--interactive supports adapter flows only, not browser flows yet");
       return [await this.runTsAdapterFlow(flow, tsScenario, startedScenarios, infra, autoPort, portFlag, deployUrl)];
     }
 
-    if (hasCustomAdapterStep) {
+    if (engine.kind === "adapter") {
       // Custom-adapter steps get BASE_URL when the run targets a deployment.
       // The stub lookup also resolves a scenario-less <flow base-url>.
       const target =
@@ -1029,6 +1055,37 @@ Examples:
     }
 
     return results;
+  }
+
+  private flowEngine(
+    flow: ParsedFlow,
+    deployUrl: string | null,
+  ): { kind: "browser"; scenario: ParsedScenario } | { kind: "adapter" } | { kind: "message" } {
+    const isCustomUnit = (s: ParsedStep) =>
+      // <script adapter="x"> routed to a non-message adapter (plugin or file)
+      (s.type === "script" &&
+        !!s.adapter &&
+        s.adapter !== "tsAdapter" &&
+        !this.servesMessage(s.adapter)) ||
+      // custom step tags dispatch to the adapter owning the tag; <repeat>,
+      // <metric> and <video> are containers — their children are checked
+      // individually; a <picture> alone needs an orchestrator
+      (s.type !== "script" && s.type !== "message" && s.type !== "assertions" && s.type !== "repeat" &&
+        s.type !== "extract" && s.type !== "metric" && s.type !== "video" && s.type !== "picture");
+    const anyCustomUnit = (steps: ParsedStep[]): boolean =>
+      steps.some((s) => isCustomUnit(s) || anyCustomUnit(s.children ?? []));
+    const hasCustomAdapterStep = anyCustomUnit(flow.steps);
+    // Scenario-less flow with an explicit deployment target — a synthetic
+    // tsAdapter scenario carries the URL; orchestrator/readiness can come
+    // from the <flow> attributes. Not for a flow of plugin-adapter steps:
+    // the adapter path resolves the deployment URL itself.
+    const scenario =
+      flow.scenarios.find((s) => s.adapter === "tsAdapter") ??
+      (flow.scenarios.length === 0 && !hasCustomAdapterStep && (deployUrl ?? flow.baseUrl)
+        ? { name: "deployment", service: "", adapter: "tsAdapter", readiness: [] }
+        : undefined);
+    if (scenario) return { kind: "browser", scenario };
+    return hasCustomAdapterStep ? { kind: "adapter" } : { kind: "message" };
   }
 
   /**
@@ -1186,6 +1243,7 @@ Examples:
       durationMs: 0,
     };
 
+    this.settingsScopes = [flow.settings];
     try {
       const env: Record<string, string> = this.expandEnvVars({
         ...(process.env as Record<string, string>),
@@ -1197,7 +1255,7 @@ Examples:
       const outerScope: ExecScope = { stopped: false, sink: flowResult.assertions, stdoutBase: 0 };
 
       let evidenceDir: string | null = null;
-      const processStep = async (step: ParsedStep, scope: ExecScope): Promise<void> => {
+      const runStep = async (step: ParsedStep, scope: ExecScope): Promise<void> => {
         if (step.type === "video") {
           // The page belongs to the adapter, not the engine: the adapter of
           // the block's steps records it, around those steps.
@@ -1227,14 +1285,29 @@ Examples:
             } finally {
               const files = videoFiles(await adapter.videoStop(name, ctx));
               const evidence = (flowResult.evidence ??= []);
+              let srt: string | undefined;
               if (files.video) {
                 evidence.push({ kind: "video", name, path: files.video });
-                const srt = writeCaptions(files.video, captions.cues);
+                srt = writeCaptions(files.video, captions.cues) ?? undefined;
                 if (srt) evidence.push({ kind: "captions", name, path: srt });
               }
               if (files.trace) evidence.push({ kind: "trace", name, path: files.trace });
               else if (recording.trace) {
                 console.warn(`Warning: <video name="${name}">: adapter '${adapterName}' wrote no trace`);
+              }
+              const claimed = splitElements(step.elements).claimed;
+              if (claimed.length) {
+                const r = await runRecordingStop(
+                  claimed,
+                  { name, ...(files.video ? { video: files.video } : {}), ...(files.trace ? { trace: files.trace } : {}), ...(srt ? { captions: srt } : {}) },
+                  ctx,
+                  (m) => console.warn(`Warning: ${m}`),
+                );
+                evidence.push(...r.evidence);
+                for (const check of r.checks) {
+                  scope.sink.push(check);
+                  if (!check.passed) scope.stopped = true;
+                }
               }
             }
           } finally {
@@ -1294,7 +1367,7 @@ Examples:
         ) {
           const t0 = Date.now();
           const response = this.absorbEmittedMetrics(
-            await this.runCustomAdapterStep(flow, step, env, flowResult),
+            await this.runCustomAdapterStep(flow, step, env, flowResult, scope),
             flowResult,
             step.name ?? step.description ?? "step",
           );
@@ -1329,6 +1402,15 @@ Examples:
               (step.adapter ? ` (adapter="${step.adapter}")` : "") +
               ` — set adapter="…" on it, or <flow adapter="…">`,
           );
+        }
+      };
+      const processStep = async (step: ParsedStep, scope: ExecScope): Promise<void> => {
+        if (step.type !== "video" && step.type !== "repeat" && step.type !== "metric") return runStep(step, scope);
+        this.settingsScopes.push(step.settings);
+        try {
+          await runStep(step, scope);
+        } finally {
+          this.settingsScopes.pop();
         }
       };
 
@@ -1428,6 +1510,8 @@ Examples:
       }
     } catch (err) {
       flowResult.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.settingsScopes = [];
     }
 
     flowResult.durationMs = Date.now() - start;
@@ -2170,6 +2254,11 @@ Examples:
       },
       log: (message) => this.progress(`    ${message}`),
       pointer: this.pointerFor(env),
+      settings: (section) => this.settingsResolver.resolve(
+        section,
+        this.settingsScopes.at(-1) === step.settings ? this.settingsScopes : [...this.settingsScopes, step.settings],
+        env,
+      ),
       ...(this.recordings.length > 0 ? { recording: this.recordings[this.recordings.length - 1] } : {}),
     };
   }
@@ -2195,6 +2284,7 @@ Examples:
     step: ParsedStep,
     env: Record<string, string>,
     result?: FlowResult,
+    scope?: ExecScope,
   ): Promise<string> {
     const name = this.adapterForStep(step);
     if (!name) {
@@ -2213,11 +2303,22 @@ Examples:
       this.progress(`    Adapter '${name}' resolved via plugin registry`);
       const { scenario, baseUrl, env: stepEnv } = await this.adapterScenario(flow, name, env);
       const adapter = await flowAdapter(name);
-      const out = await adapter.run(
-        expandedStep as FlowAdapterStep,
-        this.makeAdapterCtx(flow, expandedStep, stepEnv, { result, scenario, baseUrl })
-      );
-      return typeof out === "string" ? out : "";
+      const view = adapterView(expandedStep);
+      const ctx = this.makeAdapterCtx(flow, expandedStep, stepEnv, { result, scenario, baseUrl });
+      const run = async () => {
+        const out = await adapter.run(view, ctx);
+        return typeof out === "string" ? out : "";
+      };
+      if (!scope) return run();
+      const claimed = splitElements(step.elements).claimed
+        .map((c) => ({ ...c, el: { ...c.el, attrs: this.expandStepArgs(c.el.attrs, stepEnv) } }));
+      const r = await runWithExtensions(claimed, view, ctx, run, (m) => console.warn(`Warning: ${m}`));
+      for (const check of r.checks) {
+        scope.sink.push(check);
+        if (!check.passed) scope.stopped = true;
+      }
+      if (r.evidence.length && result) (result.evidence ??= []).push(...r.evidence);
+      return r.output;
     }
 
     // File-path adapters run as tsx subprocesses.
