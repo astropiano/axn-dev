@@ -103,3 +103,13 @@ describe("step files carry their elements and settings", () => {
     expect(step.settings).toBeUndefined();
   });
 });
+
+describe("step-file refs keep the caller's asserts", () => {
+  it("evaluates asserts nested in the reference along with the file's own", () => {
+    writeFileSync(join(dir, "steps", "check.xml"), `<step src="c.ts"><assert that="contains" value="from-file"/></step>`);
+    const step = load(flowFile("asserts.xml", `<steps><step file="steps/check.xml">
+      <assert that="contains" value="from-caller"/>
+    </step></steps>`)).steps[0];
+    expect(step.assertions?.map((a) => a.value)).toEqual(["from-file", "from-caller"]);
+  });
+});

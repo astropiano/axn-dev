@@ -990,6 +990,7 @@ export function expandStepRefs(
     const mergedArgs = { ...(loaded.args ?? {}), ...refArgs };
     const elements = mergeElements(loaded.elements, step.elements);
     const settings = mergeSettings(loaded.settings, step.settings);
+    const assertions = [...(loaded.assertions ?? []), ...(step.assertions ?? [])];
     const merged: ParsedStep = {
       ...loaded,
       description: step.description ?? (step.value || undefined) ?? loaded.description,
@@ -998,6 +999,7 @@ export function expandStepRefs(
       args: Object.keys(mergedArgs).length > 0 ? mergedArgs : undefined,
       elements,
       settings,
+      assertions: assertions.length ? assertions : undefined,
     };
 
     return expand(merged, [...stack, file]);
