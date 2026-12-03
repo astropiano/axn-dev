@@ -43,7 +43,7 @@ Every child element of a step goes through one decision, in this order:
 
 Containers (`<video>`, `<repeat>`, `<metric>`, `<stopwatch>`) apply the same
 rule to their direct children before treating the rest as steps, so
-`<recast-render>` inside `<video>` is an extension element, not a step. Today an
+`<recast-settings>` inside `<video>` is an extension element, not a step. Today an
 unknown tag there becomes a custom adapter step (`stepNodeToParsedStep`,
 `flow-util.ts:610-631`); claimed and prefixed names must be caught first.
 
@@ -126,7 +126,7 @@ interface StepExtension {
   before?(el: FlowStepElement, step: ParsedStep, ctx: FlowAdapterContext): unknown | Promise<unknown>;
   after?(el: FlowStepElement, step: ParsedStep, outcome: StepOutcome, state: unknown,
          ctx: FlowAdapterContext): StepExtensionResult | void | Promise<StepExtensionResult | void>;
-  /** Container elements (e.g. `<recast-render>` in `<video>`): once per recording. */
+  /** Container elements (e.g. `<recast-settings>` in `<video>`): once per recording. */
   recordingStop?(el: FlowStepElement, rec: FlowRecordingResult, ctx: FlowAdapterContext): StepExtensionResult | void | Promise<...>;
 }
 interface StepOutcome { output?: string; error?: unknown; startMs: number; endMs: number }
@@ -211,7 +211,7 @@ accepts only a quoted name, `flow-gherkin.ts:584-589`, which also leaves PR
 [source,gherkin]
 ----
 * video "flip-image" trace=true size=1920x1080:
-  * recast-render voice=nova out="dist/videos/{flow}/{video}.mp4"
+  * recast-settings voice=nova out="dist/videos/{flow}/{video}.mp4"
   Given step "jcrLogin" desc="Log in to AdminCentral"
   And step "selectItem" path=/insurance-veritaz/car.jpg desc="Select the car photo"
     * zoom level=1.6 hold=true
@@ -262,6 +262,78 @@ refinements) applies it when asked; `ffmpeg` is an optional dependency, needed
 only to render an edit list that has zooms, cuts or speeds. Renderer plugins
 read the same file.
 
+=== Settings
+
+Plugins need settings at three scopes: a flow (the voice of a whole story), a
+video (where its rendered copy goes), a step (a slower voice for one line).
+What exists today covers none of them:
+
+[cols="1,2,2"]
+|===
+| Channel | Read by a plugin as | Limit
+
+| Environment: shell, repo env, scenario `env:`, flow `<env><var>`
+| `ctx.env`, merged
+| flat strings in one namespace, no per-video or per-step scope
+
+| `config.yaml` sections (`~/.axn-dev/`, then `<gitroot>/.axn-dev/`)
+| `configSection(loadAxnDevConfig(), name)` (`util/config.ts:231`)
+| structured, but per machine or repo
+
+| Step attributes
+| `step.args`, with `${VAR:-default}` expanded (`env-expand.ts:56-67`, `flow.ts:2208`)
+| one step, and only for the adapter
+|===
+
+`FlowAdapterContext.flow` says adapters "may read adapter-specific flow
+attributes off it", but the parser keeps a fixed list
+(`flow-util.ts:1209-1223`) and drops every other attribute without a word.
+
+*Settings elements.* A plugin's settings are its prefixed element
+`<prefix-settings …/>`, claimed like any extension element and valid directly
+in `<flow>`, in a container (`<video>`, `<repeat>`, …) and in a step. Dotted
+attribute names address nested keys (`voiceover.voice="onyx"`), so XML and
+YAML share one schema. Attribute values get the same `${VAR:-default}`
+expansion as step arguments.
+
+[source,xml]
+----
+<flow name="ai image editor - flip" adapter="mgnl-compose">
+  <recast-settings voiceover.voice="${RECAST_VOICE:-nova}" speed.idle="3"/>
+  <steps>
+    <video name="flip-image" trace="true">
+      <recast-settings output="dist/videos/{flow}/{video}.mp4"/>
+      <step action="imageEditorTool" label="Flip Horizontal" description="Flip it horizontally">
+        <recast-settings voiceover.speed="0.9"/>
+      </step>
+    </video>
+  </steps>
+</flow>
+----
+
+*Resolution, nearest first:*
+
+. `--set <section>.<key>=<value>` on the command line (`axn-dev flow` and the
+  plugin's own commands), for one run;
+. `<prefix-settings>` on the step;
+. in each enclosing container, innermost first;
+. in the `<flow>`;
+. the section in `<gitroot>/.axn-dev/config.yaml`;
+. the section in `~/.axn-dev/config.yaml`;
+. the plugin's defaults.
+
+Core does the merge, so every plugin resolves the same way:
+`ctx.settings(section)` returns the merged object for the current step.
+
+* *Secrets stay in the environment* (`OPENAI_API_KEY`). A settings element is
+  for values that may appear in a flow file and a report.
+* *Resolved settings are stored with the evidence.* The engine writes each
+  video's resolved settings into its edit list, so a later `axn-dev recast`
+  renders with what the flow said, not with whatever `config.yaml` says then.
+* *No silent drops.* An unknown prefixed attribute on `<flow>` or `<video>` is
+  an error that points at `<prefix-settings>`; the `ctx.flow` comment is
+  corrected.
+
 === The recast plugin (`axn-dev-recast`)
 
 Claims the prefix `recast`. It adds what the engine does not do: voiceover and
@@ -285,8 +357,8 @@ intro and outro, burned-in subtitles.
 | `<recast-show-url/>`
 | URL bar for this step
 
-| `<recast-render …/>` (in `<video>`)
-| per-video render options
+| `<recast-settings …/>`
+| render and voiceover settings for the flow, a video or a step (see Settings)
 |===
 
 The engine's own capabilities are not re-exposed: the human pointer draws the
@@ -295,8 +367,8 @@ from step descriptions (`subtitlesFromSrt`); zoom, cut and speed come from the
 edit list (mapped to recast's `enrichZoomFromReport`, `hideSteps` and
 `speedUp`).
 
-Render options, highest first: `axn-dev recast` flags > `<recast-render>` >
-`recast:` in `config.yaml` > recast defaults.
+Its settings resolve as described under Settings; `recast:` in
+`config.yaml` holds the defaults:
 
 [source,yaml]
 ----
@@ -320,9 +392,9 @@ recast:
 When and where:
 
 * The flow records evidence only. `axn-dev recast <evidence-dir | report.json>
-  [--video <name>] [--out <path>] [--provider …] [--voice …] [--model …]
-  [--tts-speed …] [--instructions …]` renders later, any number of times,
-  without re-running the flow. recast caches TTS only when given a `cacheDir`
+  [--video <name>] [--out <path>] [--set recast.<key>=<value> …]` renders
+  later, any number of times, without re-running the flow, with the settings
+  stored in the edit list. recast caches TTS only when given a `cacheDir`
   (`voiceover/providers/openai.ts:17-22`); the plugin sets
   `~/.axn-dev/cache/recast-tts`.
   `render: after-flow` renders when the flow ends; a render failure is a
@@ -372,8 +444,8 @@ the drawn cursor under a crop-zoom.
 === Delivery
 
 . *PR A, core:* `childArgs`, the dispatch, `FLOW_RESERVED_CHILD_TAGS`, prefixed
-  extension tags, the step-extension registry with `check`/`observe`, the
-  step-file merge, Gherkin child lines and block attributes; adapter flows and
+  extension tags, the step-extension registry with `check`/`observe`,
+  settings elements with `ctx.settings()` and `--set`, the step-file merge, Gherkin child lines and block attributes; adapter flows and
   `runner="pw"`.
 . *PR B, core:* `ctx.recording.startedAt`/`mark`/`boxOf`, `<video size>`,
   `<zoom>`/`<cut>`/`<speed>`, `<video>.edit.json`, the optional ffmpeg render.
@@ -388,7 +460,11 @@ the drawn cursor under a crop-zoom.
   same prefix, is refused with a warning.
 * An `observe` extension that throws leaves the step passed; a `check` that
   fails marks it failed.
-* `<recast-render>` in `<video>` is not dispatched as a step.
+* `<recast-settings>` in `<video>` is not dispatched as a step.
+* `ctx.settings()`: a step's element beats the video's, the video's beats the
+  flow's, the flow's beats `config.yaml`, and `--set` beats them all; dotted
+  attributes land on nested keys; `${VAR:-default}` is expanded.
+* An unknown prefixed attribute on `<flow>` fails and names `<prefix-settings>`.
 * Step file plus caller: per-tag replacement, inheritance, removal by an empty
   element.
 * A step's description excludes child-element text.
