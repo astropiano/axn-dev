@@ -127,6 +127,9 @@ export interface ParsedStep {
   fullPage?: boolean;
   /** video: steps recorded by this segment */
   children?: ParsedStep[];
+  /** video: trace="true|false" — also write a Playwright trace of the segment.
+   *  Absent: --trace / --no-trace, else `flow.trace` in config.yaml, decides. */
+  trace?: boolean;
   /** repeat: number of iterations the children run */
   num?: number;
   /** repeat: minimum success rate (0..1) required for the block to pass */
@@ -276,9 +279,10 @@ export function extractEmittedMetrics(output: string): { output: string; metrics
   return { output: kept.join("\n"), metrics: [...byName.values()] };
 }
 
-/** A captured evidence artifact (screenshot or video segment). */
+/** A captured evidence artifact: a screenshot, a video segment, the
+ * Playwright trace of a segment, or its captions (.srt of step descriptions). */
 export interface EvidenceArtifact {
-  kind: "picture" | "video";
+  kind: "picture" | "video" | "trace" | "captions";
   /** Artifact name from the flow (e.g. "after-login") */
   name: string;
   /** Absolute path of the captured file */
@@ -508,10 +512,15 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
     const inner = (child.video as OrderedNode[])
       .map(stepNodeToParsedStep)
       .filter((s): s is ParsedStep => s !== null);
+    const trace = attrs.trace === undefined ? undefined : String(attrs.trace);
+    if (trace !== undefined && trace !== "true" && trace !== "false") {
+      throw new Error(`<video name="${attrs.name}">: trace must be "true" or "false", got "${trace}"`);
+    }
     return {
       type: "video",
       name: attrs.name,
       children: inner,
+      ...(trace !== undefined ? { trace: trace === "true" } : {}),
       description: desc || undefined,
     };
   }

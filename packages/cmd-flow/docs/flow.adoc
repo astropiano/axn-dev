@@ -494,6 +494,38 @@ Artifacts are written to `flows/.reports/evidence/<flow>-<timestamp>/`
 the JSON report under `flows[].evidence` (`{kind, name, path}`).
 The `axn-dev serve` report view renders screenshots inline and plays videos.
 
+==== Captions and traces of a `<video>`
+
+Every recording also gets *captions*: a SubRip file next to the video
+(`booking.srt` beside `booking.webm`, evidence `kind: "captions"`) with one cue
+per step inside the block that has a `description`, timed from the start of the
+recording. Steps without a description get no cue; a block where none has one
+writes no file. A player, ffmpeg or a post-production tool can lay the talk
+track over the video without knowing about flows.
+
+A recording can also write a *Playwright trace* of the segment (screenshots and
+DOM snapshots, `booking.zip`, evidence `kind: "trace"`), the input that
+trace-based video tools such as playwright-recast work from. It is off unless
+one of these turns it on, first match wins:
+
+. `--trace` / `--no-trace` on the command line — for every `<video>` of the run;
+. `trace="true|false"` on the `<video>`;
+. `flow.trace` in `config.yaml` (see `docs/config.adoc`);
+. otherwise off.
+
+[source,xml]
+----
+<video name="booking" trace="true">
+  <step src="steps/open-booking.ts" description="Open the booking page" />
+  <step src="steps/confirm.ts" description="Confirm the booking" />
+</video>
+----
+
+The built-in Playwright runner (`runner="pw"`) and adapters that implement it
+(see `docs/plugins.adoc`) write the trace. An adapter that does not, keeps the
+video and the run prints a warning; an orchestrator-driven flow records neither
+trace nor captions and says so once.
+
 ==== Evidence in manual runs
 
 In manual mode (`--manual` or the serve manual view) the human supplies the

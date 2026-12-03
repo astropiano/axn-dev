@@ -48,6 +48,8 @@ import { evaluateLlmAssertion } from "./llm-judge.js";
 import { AdapterRegistry } from "./adapters/adapterRegistry.js";
 import { loadAxnDevConfig, configSection } from "@axn-dev/core";
 import { CURSOR_OVERLAY_SCRIPT, POINTER_MOTIONS, pointerPath, type PointerMotion } from "@axn-dev/core";
+import type { FlowAdapterRecording, FlowVideoFiles } from "@axn-dev/core";
+import { CaptionTrack, writeCaptions } from "./captions.js";
 import { listFlowFiles } from "@axn-dev/flow-format";
 import { runFlowWithPlaywright } from "./pw/pw-runner.js";
 import { expandEnvVars, expandFlowEnv, expandStepArgs } from "./env-expand.js";
@@ -79,7 +81,7 @@ const FLOW_FLAGS = [
   "--report", "--report-format", "--quiet", "-q", "--fail-on-unavailable-metric",
   "--infra", "-i", "--base-url", "--global", "-g", "--workbase", "--auto-port",
   "--port", "--pwd", "-c", "--yes", "-y", "-B", "--runner", "--label",
-  "--metric", "--pointer", "--help", "-h",
+  "--metric", "--pointer", "--trace", "--no-trace", "--help", "-h",
 ];
 
 function stepLabel(step: ParsedStep): string {
@@ -132,6 +134,12 @@ export class FlowCommand implements Command {
   private pointerMode: PointerMotion | "auto" = "auto";
   /** Nesting depth of <video> blocks running now. */
   private recordingDepth = 0;
+  /** What each <video> running now captures besides the video, innermost last. */
+  private recordings: FlowAdapterRecording[] = [];
+  /** --trace / --no-trace for the whole run; null leaves it to the flow and config. */
+  private traceFlag: boolean | null = null;
+  /** `flow.trace` in config.yaml: the default when neither flag nor flow decides. */
+  private traceConfig = false;
   /** --report-format: 'json' or 'junit'. */
   private reportFormat = "json";
   /** --fail-on-unavailable-metric: error instead of skipping when a
@@ -195,6 +203,10 @@ Options:
                           hand-like inside <video>, instant elsewhere), 'human'
                           or 'instant' everywhere. AXN_DEV_FLOW_CURSOR=off
                           hides the cursor drawn into recordings (default on)
+  --trace, --no-trace     Also write a Playwright trace of every <video>, or of
+                          none; overrides <video trace="…"> and 'flow.trace'
+                          in config.yaml (default off). Each recording also
+                          gets a .srt of its steps' descriptions
   --report-format <fmt>   Format for --report: json (default) or junit
                           (JUnit XML for CI test reports, e.g. GitLab)
   --fail-on-unavailable-metric
@@ -409,6 +421,10 @@ Examples:
           throw new Error(`--pointer must be one of auto, ${POINTER_MOTIONS.join(", ")}`);
         }
         this.pointerMode = value as PointerMotion | "auto";
+      } else if (arg === "--trace") {
+        this.traceFlag = true;
+      } else if (arg === "--no-trace") {
+        this.traceFlag = false;
       } else if (arg === "--quiet" || arg === "-q") {
         this.quietMode = true;
       } else if (arg === "--fail-on-unavailable-metric") {
@@ -455,6 +471,11 @@ Examples:
     }
 
     const axnConfig = loadAxnDevConfig();
+    const traceConfig = configSection<{ trace?: unknown }>(axnConfig, "flow")?.trace;
+    if (traceConfig !== undefined && typeof traceConfig !== "boolean") {
+      throw new Error(`flow.trace in config.yaml must be true or false, got ${JSON.stringify(traceConfig)}`);
+    }
+    this.traceConfig = traceConfig ?? false;
     this.adapterRegistry = new AdapterRegistry(
       configSection<Record<string, string>>(axnConfig, "adapters") ?? {},
       adapterOverrides,
@@ -1191,20 +1212,33 @@ Examples:
           }
           evidenceDir ??= evidenceDirFor(this._resolvedFilePath!, flow.name);
           // Counted before videoStart, so the adapter can show its cursor from the first frame.
+          const recording: FlowAdapterRecording = { trace: this.traceFor(step) };
           this.recordingDepth++;
+          this.recordings.push(recording);
           try {
             const ctx = this.makeAdapterCtx(flow, step, env, { result: flowResult, scenario: flow.scenarios[0] });
             await adapter.videoStart(name, evidenceDir, ctx);
+            const captions = new CaptionTrack();
             try {
               for (const child of step.children ?? []) {
                 if (scope.stopped) break;
-                await processStep(child, scope);
+                await captions.time(child.description, () => processStep(child, scope));
               }
             } finally {
-              const path = await adapter.videoStop(name, ctx);
-              if (typeof path === "string") (flowResult.evidence ??= []).push({ kind: "video", name, path });
+              const files = videoFiles(await adapter.videoStop(name, ctx));
+              const evidence = (flowResult.evidence ??= []);
+              if (files.video) {
+                evidence.push({ kind: "video", name, path: files.video });
+                const srt = writeCaptions(files.video, captions.cues);
+                if (srt) evidence.push({ kind: "captions", name, path: srt });
+              }
+              if (files.trace) evidence.push({ kind: "trace", name, path: files.trace });
+              else if (recording.trace) {
+                console.warn(`Warning: <video name="${name}">: adapter '${adapterName}' wrote no trace`);
+              }
             }
           } finally {
+            this.recordings.pop();
             this.recordingDepth--;
           }
           return;
@@ -1478,6 +1512,7 @@ Examples:
           tsxBin: this.resolveTsx(),
           adapterPathFor,
           failOnUnavailableMetric: this.failOnUnavailableMetric,
+          traceFor: (step) => this.traceFor(step),
         });
       }
 
@@ -1536,6 +1571,13 @@ Examples:
           );
         }
         evidenceDir = evidenceDirFor(this._resolvedFilePath!, flow.name);
+        const traced = videoSteps(flow.steps).filter((v) => this.traceFor(v));
+        if (traced.length > 0) {
+          console.warn(
+            `Warning: flow '${flow.name}': an orchestrator records <video> without a trace or captions — ` +
+              `ignored for ${traced.map((v) => `'${v.name}'`).join(", ")}`,
+          );
+        }
       }
 
       let allStdout = "";
@@ -2128,7 +2170,13 @@ Examples:
       },
       log: (message) => this.progress(`    ${message}`),
       pointer: this.pointerFor(env),
+      ...(this.recordings.length > 0 ? { recording: this.recordings[this.recordings.length - 1] } : {}),
     };
+  }
+
+  /** Whether a <video> also writes a trace: --trace/--no-trace, else its trace=, else config. */
+  private traceFor(step: ParsedStep): boolean {
+    return this.traceFlag ?? step.trace ?? this.traceConfig;
   }
 
   private pointerFor(env: Record<string, string>): FlowAdapterContext["pointer"] {
@@ -2776,4 +2824,15 @@ class OrchestratorProcess {
       this.child!.stdin!.write(JSON.stringify(request) + "\n");
     });
   }
+}
+
+/** videoStop's result as files: a bare path is the video. */
+function videoFiles(result: string | FlowVideoFiles | void): FlowVideoFiles {
+  if (typeof result === "string") return { video: result };
+  return result ?? {};
+}
+
+/** Every <video> in `steps`, nested ones included. */
+function videoSteps(steps: ParsedStep[]): ParsedStep[] {
+  return steps.flatMap((s) => [...(s.type === "video" ? [s] : []), ...videoSteps(s.children ?? [])]);
 }
