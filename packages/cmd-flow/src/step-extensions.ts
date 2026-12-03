@@ -234,6 +234,8 @@ export interface PreflightOptions {
   /** How the flow runs: extensions act only in adapter flows for now. */
   runs: "adapter" | "browser" | "message";
   adapterFor: (step: ParsedStep) => string | null;
+  /** The script file a non-plugin `adapter=` resolves to, and where it was looked for. */
+  externalAdapter?: (step: ParsedStep) => { path: string | null; searched: string[] };
   env: Record<string, string>;
   resolver: SettingsResolver;
 }
@@ -325,6 +327,16 @@ export async function preflightFlow(flow: ParsedFlow, opts: PreflightOptions): P
       if (!ENGINE_STEP_TYPES.has(step.type)) {
         const issue = unknownStepTag(step.type, adapter, prefixes);
         if (issue) issues.push({ severity: "error", where, ...issue });
+      } else if (step.type === "script" && step.adapter && step.adapter !== "tsAdapter" && !hasFlowAdapter(step.adapter) && opts.externalAdapter) {
+        const file = opts.externalAdapter(step);
+        if (!file.path) {
+          issues.push({
+            severity: "error",
+            where,
+            message: `adapter '${step.adapter}' is neither an installed plugin nor a script file`,
+            hint: `looked for: ${file.searched.join(", ")}`,
+          });
+        }
       }
       if (adapter) {
         const list = adapterSteps.get(adapter) ?? [];

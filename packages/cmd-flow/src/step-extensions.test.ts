@@ -243,6 +243,24 @@ describe("preflight", () => {
     expect(printed).toMatch(hint);
   });
 
+  it("a script adapter that is neither a plugin nor a file fails before anything runs, naming where it looked", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = writeFlow("missing-file.xml", `<step adapter="ext-rec" do="a"/><step adapter="local-helper"/>`);
+    await expect(new FlowCommand().execute(["-f", file])).rejects.toThrow(/preflight failed/);
+    expect(events).toEqual([]);
+    const printed = error.mock.calls.flat().join("\n");
+    expect(printed).toContain("adapter 'local-helper' is neither an installed plugin nor a script file");
+    expect(printed).toContain(join(TMP, "adapters", "local-helper.ts"));
+  });
+
+  it("a script adapter found next to the flow passes preflight", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    mkdirSync(join(TMP, "adapters"), { recursive: true });
+    writeFileSync(join(TMP, "adapters", "found-helper.ts"), "console.log('ok')");
+    const file = writeFlow("found-file.xml", `<step adapter="found-helper"/>`);
+    await expect(new FlowCommand().execute(["-f", file, "--check"])).resolves.toBeUndefined();
+  });
+
   it("warns that a browser flow ignores step extensions", async () => {
     const file = writeFlow("browser.xml", `<step adapter="ext-rec" do="a"><demo-narrate/></step>`);
     const [flow] = loadFlowsFromFile(file);

@@ -687,7 +687,9 @@ preflight: settings against the schema each step extension declares (unknown
 key with a "did you mean", wrong type, wrong scope), elements and settings no
 installed plugin claims, unknown `<flow>` attributes, step tags no installed
 adapter serves (with a hint: settings or extension elements written as a step,
-a near miss such as `<reapeat>`, an `adapter=` that is not installed), then
+a near miss such as `<reapeat>`, an `adapter=` that is not installed), an
+`adapter=` that is neither a plugin nor a script file (it lists the paths it
+looked at), then
 each extension's and each adapter's own `preflight` check. Errors stop the run before anything
 costly; warnings print. `--check` runs preflight alone and exits;
 `--strict` turns warnings into errors.

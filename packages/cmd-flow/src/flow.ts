@@ -525,6 +525,7 @@ Examples:
       issues.push(...await preflightFlow(flow, {
         runs: this.flowEngine(flow, baseUrlFlag).kind,
         adapterFor: (step) => this.adapterForStep(step),
+        externalAdapter: (step) => this.externalAdapterFile(step, dirname(this._resolvedFilePath!)),
         env: this.expandEnvVars({ ...(process.env as Record<string, string>), ...flow.env }),
         resolver: this.settingsResolver,
       }));
@@ -1577,17 +1578,8 @@ Examples:
       // test.step()s in a PW worker (traces, retries, standard reporters).
       const runner = normalizeRunnerName(this.runnerMode) ?? flow.runner ?? "axn";
       if (runner === "pw") {
-        const adapterPathFor = (step: ParsedStep): string | null => {
-          if (!step.adapter) return null;
-          const registered = this.adapterRegistry?.resolve(step.adapter) ?? null;
-          const candidates = [
-            registered?.path ?? null,
-            step.src ? resolve(flowDir, step.src) : null,
-            resolve(flowDir, "adapters", `${step.adapter}.ts`),
-            resolve(flowDir, "adapters", `${step.adapter}.js`),
-          ];
-          return candidates.find((p) => p && existsSync(p)) ?? null;
-        };
+        const adapterPathFor = (step: ParsedStep): string | null =>
+          step.adapter ? this.externalAdapterFile(step, flowDir).path : null;
         return await runFlowWithPlaywright({
           flow,
           filePath: this._resolvedFilePath!,
@@ -2357,11 +2349,7 @@ Examples:
     return { scenario, baseUrl: prepared.baseUrl, env: { ...env, ...prepared.env } };
   }
 
-  private async runExternalAdapter(
-    step: ParsedStep,
-    env: Record<string, string>,
-    flowDir: string
-  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  private externalAdapterFile(step: ParsedStep, flowDir: string): { path: string | null; via: string; searched: string[] } {
     const adapter = step.adapter!;
     const registered = this.adapterRegistry?.resolve(adapter) ?? null;
     const candidates = [
@@ -2370,19 +2358,23 @@ Examples:
       { via: "flow directory", path: resolve(flowDir, "adapters", `${adapter}.ts`) },
       { via: "flow directory", path: resolve(flowDir, "adapters", `${adapter}.js`) },
     ];
+    const found = candidates.find((c) => c.path && existsSync(c.path));
+    return {
+      path: found?.path ?? null,
+      via: found?.via ?? "",
+      searched: candidates.flatMap((c) => (c.path ? [c.path] : [])),
+    };
+  }
 
-    let adapterPath: string | null = null;
-    let adapterVia = "";
-    for (const c of candidates) {
-      if (c.path && existsSync(c.path)) {
-        adapterPath = c.path;
-        adapterVia = c.via;
-        break;
-      }
-    }
+  private async runExternalAdapter(
+    step: ParsedStep,
+    env: Record<string, string>,
+    flowDir: string
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    const adapter = step.adapter!;
+    const { path: adapterPath, via: adapterVia, searched } = this.externalAdapterFile(step, flowDir);
     if (!adapterPath) {
-      const searched = candidates.map((c) => c.path).filter(Boolean).join(", ");
-      throw new Error(`External adapter '${adapter}' not found. Searched: ${searched}`);
+      throw new Error(`External adapter '${adapter}' not found. Searched: ${searched.join(", ")}`);
     }
     this.progress(`    Adapter '${adapter}' resolved via ${adapterVia}: ${adapterPath}`);
 

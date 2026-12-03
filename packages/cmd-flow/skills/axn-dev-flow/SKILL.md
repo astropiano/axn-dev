@@ -179,7 +179,7 @@ Child elements of a step other than `<assert>`: a name whose prefix an installed
 
 Plugin settings: `<section-settings key="v" nested.key="v"/>` directly in `<flow>`, in `<video>`/`<repeat>`/`<metric>`, or in a step; read via `ctx.settings("section")`. Precedence, highest first: `--set section.key=value` > `AXN_<SECTION>__<KEY>` > step > containers (innermost first) > flow > `config.yaml` `section:` > plugin defaults.
 
-Preflight runs before any scenario starts (settings schema, unclaimed elements, unknown `<flow>` attributes, step tags no installed adapter serves, plugins' and adapters' own checks). `--check` runs only preflight; `--strict` makes warnings fatal.
+Preflight runs before any scenario starts (settings schema, unclaimed elements, unknown `<flow>` attributes, step tags no installed adapter serves, `adapter=` names that are neither a plugin nor a script file, plugins' and adapters' own checks). `--check` runs only preflight; `--strict` makes warnings fatal.
 
 ### Evidence capture
 
