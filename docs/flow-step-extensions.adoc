@@ -397,7 +397,8 @@ settings: {
 Users of the hook besides step extensions: adapters (unknown `action=`,
 missing required args such as `selectItem` without `path`), and core itself
 (a prefixed element with no plugin installed, an unknown prefixed attribute on
-`<flow>`, extension elements in a browser flow, an engine-reserved name).
+`<flow>`, extension elements in a browser flow, an engine-reserved name, a step
+tag no installed adapter serves).
 
 A scope is `flow`, `container` (`<video>`, `<repeat>`, `<metric>`) or `step`.
 Preflight also loads every installed extension, so `ctx.settings()` turns

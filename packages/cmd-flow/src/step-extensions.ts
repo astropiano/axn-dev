@@ -1,5 +1,7 @@
 import {
   FLOW_RESERVED_CHILD_TAGS,
+  SETTINGS_SUFFIX,
+  flowAdapterSpecs,
   checkSettings,
   flowAdapter,
   hasFlowAdapter,
@@ -195,6 +197,39 @@ export async function runRecordingStop(
   return result;
 }
 
+/** Step types the engine runs itself; any other tag needs an adapter serving it. */
+const ENGINE_STEP_TYPES: ReadonlySet<string> = new Set([
+  "script", "message", "assertions", "picture", "video", "repeat", "metric", "extract",
+]);
+
+function unknownStepTag(tag: string, adapter: string | null, prefixes: Set<string>): Omit<PreflightIssue, "severity" | "where"> | undefined {
+  if (adapter && hasFlowAdapter(adapter)) return undefined;
+  if (adapter) return { message: `<${tag}>: adapter '${adapter}' is not installed`, hint: "install the plugin providing it, or fix adapter=" };
+  const message = `unknown step <${tag}>: no installed adapter serves it`;
+  if (tag.endsWith(SETTINGS_SUFFIX)) {
+    return { message, hint: `<${tag}> is not a step: put it directly in <flow>, in a <video>/<repeat>/<metric>, or inside a <step>` };
+  }
+  const prefix = tag.split("-")[0];
+  if (tag.includes("-") && prefixes.has(prefix)) {
+    return { message, hint: `<${tag}> belongs to the '${prefix}' extension and goes inside a step: <step …><${tag}>…</${tag}></step>` };
+  }
+  const known = [...ENGINE_STEP_TYPES, "step", "usermessage", ...flowAdapterSpecs().flatMap((s) => s.tags)];
+  const near = known.find((k) => editDistance(k, tag) <= 2);
+  return { message, hint: near ? `did you mean <${near}>?` : `set adapter="…" on it, or install the plugin whose adapter declares the tag` };
+}
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = row;
+  }
+  return prev[b.length];
+}
+
 export interface PreflightOptions {
   /** How the flow runs: extensions act only in adapter flows for now. */
   runs: "adapter" | "browser" | "message";
@@ -287,6 +322,10 @@ export async function preflightFlow(flow: ParsedFlow, opts: PreflightOptions): P
         return;
       }
       const adapter = opts.adapterFor(step);
+      if (!ENGINE_STEP_TYPES.has(step.type)) {
+        const issue = unknownStepTag(step.type, adapter, prefixes);
+        if (issue) issues.push({ severity: "error", where, ...issue });
+      }
       if (adapter) {
         const list = adapterSteps.get(adapter) ?? [];
         list.push({ step: adapterView(step), where });

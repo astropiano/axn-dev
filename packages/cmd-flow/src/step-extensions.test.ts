@@ -228,6 +228,21 @@ describe("preflight", () => {
     expect(adapterPreflight).toEqual([`flow 'adapter-pf' > step 1 "first"|field`]);
   });
 
+  it.each([
+    ["settings written as a step", `<demo-settings voice="x"/>`, /not a step: put it directly in <flow>/],
+    ["an extension element written as a step", `<demo-narrate>Hi</demo-narrate>`, /goes inside a step: <step …><demo-narrate>/],
+    ["a typo of a known tag", `<reapeat num="2"><step adapter="ext-rec" do="a"/></reapeat>`, /did you mean <repeat>\?/],
+    ["an adapter that is not installed", `<custom-tag adapter="nowhere"/>`, /adapter 'nowhere' is not installed/],
+  ])("an unknown step tag fails before anything runs: %s", async (_case, inner, hint) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = writeFlow("unknown-tag.xml", `<step adapter="ext-rec" do="a"/>${inner}`);
+    await expect(new FlowCommand().execute(["-f", file])).rejects.toThrow(/preflight failed/);
+    expect(events).toEqual([]);
+    const printed = error.mock.calls.flat().join("\n");
+    expect(printed).toMatch(/unknown step <|is not installed/);
+    expect(printed).toMatch(hint);
+  });
+
   it("warns that a browser flow ignores step extensions", async () => {
     const file = writeFlow("browser.xml", `<step adapter="ext-rec" do="a"><demo-narrate/></step>`);
     const [flow] = loadFlowsFromFile(file);
