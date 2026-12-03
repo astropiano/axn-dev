@@ -25,21 +25,22 @@ Every child element of a step goes through one decision, in this order:
 | Child | Goes to | Example
 
 | A name the engine owns
-| The engine
+| The engine; one it does not implement yet is ignored with a preflight warning
 | `<assert>`, `<assertions>`, later `<zoom>`, `<cut>`, `<speed>`
 
-| A name claimed by a step extension (always prefixed, see below)
+| A name whose prefix a step extension claimed (see below)
 | That extension, never the adapter
 | `<recast-narrate>`, `<recast-zoom-hint>`
 
-| A prefixed name nobody claimed
-| Warning, skipped
-| `<recast-narrate>` when the plugin is not installed
-
-| Any other unprefixed name
-| The adapter, as `childArgs`
-| `<option key="x">…</option>` for a custom adapter
+| Any other name
+| The adapter, as `childArgs`; a dashed name gets a preflight warning
+| `<option key="x">…</option>`, or `<recast-narrate>` when the plugin is not installed
 |===
+
+Only registered prefixes are recognised. A dashed name nobody claimed still
+reaches the adapter, because adapters may use dashed names of their own
+(`<form-field>`); the warning catches the missing plugin, `--strict` makes it
+fatal.
 
 Containers (`<video>`, `<repeat>`, `<metric>`, `<stopwatch>`) apply the same
 rule to their direct children before treating the rest as steps, so
@@ -114,7 +115,7 @@ A fourth plugin axis next to commands, scenario types and flow adapters.
 [source,json]
 ----
 "axn-dev": {
-  "stepExtensions": [{ "name": "recast", "prefix": "recast", "module": "./dist/step-ext.js" }]
+  "stepExtensions": [{ "name": "recast", "prefix": "recast", "entry": "./dist/step-ext.js" }]
 }
 ----
 
@@ -122,15 +123,26 @@ A fourth plugin axis next to commands, scenario types and flow adapters.
 ----
 interface StepExtension {
   kind: "check" | "observe";
+  settings?: Record<string, SettingSchema>;   // see Preflight
   /** Runs before the step; its return value is handed to `after`. */
-  before?(el: FlowStepElement, step: ParsedStep, ctx: FlowAdapterContext): unknown | Promise<unknown>;
-  after?(el: FlowStepElement, step: ParsedStep, outcome: StepOutcome, state: unknown,
+  before?(el: FlowStepElement, step: FlowAdapterStep, ctx: FlowAdapterContext): unknown;
+  after?(el: FlowStepElement, step: FlowAdapterStep, outcome: StepOutcome, state: unknown,
          ctx: FlowAdapterContext): StepExtensionResult | void | Promise<StepExtensionResult | void>;
-  /** Container elements (e.g. `<recast-settings>` in `<video>`): once per recording. */
+  /** Elements on a `<video>`: once its recording has stopped. */
   recordingStop?(el: FlowStepElement, rec: FlowRecordingResult, ctx: FlowAdapterContext): StepExtensionResult | void | Promise<...>;
+  preflight?(input: StepExtensionPreflightInput): PreflightIssue[] | Promise<PreflightIssue[]>;
 }
 interface StepOutcome { output?: string; error?: unknown; startMs: number; endMs: number }
-interface StepExtensionResult { assertions?: AssertionResult[]; evidence?: EvidenceArtifact[]; metrics?: MetricRecord[] }
+interface StepExtensionResult { checks?: { passed: boolean; message: string; actual?: string }[]; evidence?: StepExtensionEvidence[] }
+----
+
+`step` is the step as the adapter sees it: `childArgs` without the claimed
+elements. Element attributes get the same `${VAR:-default}` expansion as step
+arguments. A check's verdict lands in the report as an assertion with
+`that` = the element's tag; a failed one stops the scope like a failed assert.
+`before` runs for every element in document order, then the step, then every
+`after`; the step's own error is rethrown once all `after` calls have run.
+
 ----
 
 * *Failure policy comes from `kind`.* An error in an `observe` extension is a
@@ -146,10 +158,11 @@ interface StepExtensionResult { assertions?: AssertionResult[]; evidence?: Evide
 Where extensions run:
 
 * Adapter flows: in the engine process, around each step. Full support.
-* `runner="pw"`: inside the `playwright test` child process, where nested
-  asserts are evaluated too; `pw-spec.ts` loads the extensions there.
-* Orchestrator flows: steps go out in batches, so there is no per-step
-  `before`/`after`. The run warns once, as it does for traces.
+* Browser flows (orchestrator, `runner="pw"`): not yet. Orchestrator steps go
+  out in batches, so there is no per-step `before`/`after`; `runner="pw"`
+  would load the extensions inside the `playwright test` child process
+  (`pw-spec.ts`), a later change. Preflight warns once per flow that the
+  elements are ignored.
 
 ==== What the recording context gains
 
@@ -369,10 +382,10 @@ Two layers:
 [source,ts]
 ----
 settings: {
-  "voiceover.provider": { enum: ["openai", "elevenlabs", "polly", "none"], scopes: ["flow", "video", "step"] },
-  "voiceover.voice":    { type: "string", scopes: ["flow", "video", "step"] },
-  "render.resolution":  { enum: ["720p", "1080p", "1440p", "4k"], scopes: ["flow", "video"] },
-  "output":             { type: "string", scopes: ["flow", "video"] },
+  "voiceover.provider": { enum: ["openai", "elevenlabs", "polly", "none"], scopes: ["flow", "container", "step"] },
+  "voiceover.voice":    { type: "string", scopes: ["flow", "container", "step"] },
+  "render.resolution":  { enum: ["720p", "1080p", "1440p", "4k"], scopes: ["flow", "container"] },
+  "output":             { type: "string", scopes: ["flow", "container"] },
 }
 ----
 . *Semantic, in plugin code:* `preflight(ctx) => PreflightIssue[]`, given every
@@ -384,7 +397,12 @@ settings: {
 Users of the hook besides step extensions: adapters (unknown `action=`,
 missing required args such as `selectItem` without `path`), and core itself
 (a prefixed element with no plugin installed, an unknown prefixed attribute on
-`<flow>`, extension elements in an orchestrator flow).
+`<flow>`, extension elements in a browser flow, an engine-reserved name).
+
+A scope is `flow`, `container` (`<video>`, `<repeat>`, `<metric>`) or `step`.
+Preflight also loads every installed extension, so `ctx.settings()` turns
+values of a schema typed `number` or `boolean` into one; everything else stays
+a string, as written.
 
 === The recast plugin (`axn-dev-recast`)
 
@@ -514,12 +532,13 @@ the drawn cursor under a crop-zoom.
 . *PR A, core:* `childArgs`, the dispatch, `FLOW_RESERVED_CHILD_TAGS`, prefixed
   extension tags, the step-extension registry with `check`/`observe`,
   settings elements with `ctx.settings()` and `--set`, preflight with
-  `--check` and declared settings schemas, the step-file merge, Gherkin child lines and block attributes; adapter flows and
-  `runner="pw"`.
+  `--check`, `--strict` and declared settings schemas, the step-file merge,
+  Gherkin child lines and block attributes; adapter flows only.
 . *PR B, core:* `ctx.recording.startedAt`/`mark`/`boxOf`, `<video size>`,
   `<zoom>`/`<cut>`/`<speed>`, `<video>.edit.json`, the optional ffmpeg render.
 . *axn-dev-mgnl:* `mark` and `boxOf` in `mgnl-base`, traces in `videoStop`.
 . *axn-dev-recast:* the `recast-*` elements and `axn-dev recast`.
+. *Later, core:* step extensions under `runner="pw"` (loaded in `pw-spec.ts`).
 
 === Tests that must fail without their change
 
@@ -538,11 +557,11 @@ the drawn cursor under a crop-zoom.
 * Preflight: a settings key outside its declared scopes, a typo and a wrong type
   are all reported in one run, before the scenario starts; `--check` runs
   nothing else; `--strict` fails on a warning.
-* Two voices in one video: each narration line reaches the provider its scope
-  resolved to, in order.
+* (axn-dev-recast) Two voices in one video: each narration line reaches the
+  provider its scope resolved to, in order.
 * Step file plus caller: per-tag replacement, inheritance, removal by an empty
   element.
 * A step's description excludes child-element text.
 * Gherkin: a deeper `*` line becomes a child element; `video "x" trace=true:`
   parses; a deeper non-`*`, non-`Then` line is still an error.
-* Orchestrator flows with extension elements warn once.
+* A browser flow with extension elements warns once.
