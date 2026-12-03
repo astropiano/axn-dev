@@ -1,0 +1,371 @@
+== Design note: step child elements, step extensions and video editing
+
+Status: *Proposed*. Builds on PR #13 (`<video trace>`, captions, `ctx.recording`).
+
+=== Why
+
+Child elements of a flow step are read in one place today: `<assert>` and
+`<assertions>` (`nestedAsserts`, `packages/flow-format/src/flow-util.ts:434`).
+Every other child element of `<step>`, `<script>` or a custom tag is dropped
+without a word. The first use that needs more is post-production of demo
+videos: narration, zoom, highlights, cuts. Some of it is generic (zoom, cut,
+speed), some belongs to one renderer (voiceover and the rest of
+https://github.com/ThePatriczek/playwright-recast[playwright-recast]).
+
+The flow format stays generic: the engine handles the children it knows,
+plugins handle the ones they claim, and the rest is passed down to the adapter
+that runs the step.
+
+=== Child-element dispatch
+
+Every child element of a step goes through one decision, in this order:
+
+[cols="1,2,2"]
+|===
+| Child | Goes to | Example
+
+| A name the engine owns
+| The engine
+| `<assert>`, `<assertions>`, later `<zoom>`, `<cut>`, `<speed>`
+
+| A name claimed by a step extension (always prefixed, see below)
+| That extension, never the adapter
+| `<recast-narrate>`, `<recast-zoom-hint>`
+
+| A prefixed name nobody claimed
+| Warning, skipped
+| `<recast-narrate>` when the plugin is not installed
+
+| Any other unprefixed name
+| The adapter, as `childArgs`
+| `<option key="x">…</option>` for a custom adapter
+|===
+
+Containers (`<video>`, `<repeat>`, `<metric>`, `<stopwatch>`) apply the same
+rule to their direct children before treating the rest as steps, so
+`<recast-render>` inside `<video>` is an extension element, not a step. Today an
+unknown tag there becomes a custom adapter step (`stepNodeToParsedStep`,
+`flow-util.ts:610-631`); claimed and prefixed names must be caught first.
+
+A step's description stays its own text only. `nodeText()` already joins only
+the direct text nodes (`flow-util.ts:409-417`), so a child element's text does
+not leak into it.
+
+==== `childArgs`
+
+Unclaimed, unprefixed children reach the adapter in document order:
+
+[source,ts]
+----
+interface FlowStepElement {
+  tag: string;
+  attrs: Record<string, string>;   // XML attributes are strings
+  text?: string;                   // the element's own text
+  childArgs?: FlowStepElement[];   // nested elements, same shape
+}
+// ParsedStep.childArgs?: FlowStepElement[]   (`children` already means nested steps)
+----
+
+=== Names
+
+*Unprefixed names belong to the engine. A plugin's tags carry the plugin's
+prefix* (`<prefix>-<name>`, the prefix declared in its manifest). Plugins
+therefore cannot take a generic word, and the reserved list only has to
+protect unprefixed names.
+
+`FLOW_RESERVED_CHILD_TAGS`, next to `FLOW_RESERVED_STEP_NAMES`
+(`packages/core/src/flow-adapter.ts:209`):
+
+[cols="1,3,3"]
+|===
+| Group | Names | Why
+
+| Engine, today
+| `assert`, `assertions`
+| handled by `nestedAsserts`
+
+| Engine, with this design
+| `zoom`, `cut`, `speed`
+| native video editing, below
+
+| Every existing reserved name
+| all of `FLOW_RESERVED_STEP_NAMES` (`step`, `script`, `video`, `picture`,
+  `repeat`, `extract`, `stopwatch`, `metric`, `usermessage`, `flow`, `steps`,
+  `env`, `var`, `description`, `file`, `action`, `include`, `src`, …)
+| a child `<video>` or `<step>` would read as nesting
+
+| Held for the engine, unused
+| `desc`, `arg`, `args`, `param`, `expect`, `retry`, `timeout`, `wait`, `when`,
+  `if`, `skip`, `on-error`, `finally`, `cleanup`, `before`, `after`, `note`,
+  `highlight`, `narrate`, `caption`
+| likely per-step features; free to hold now, impossible to take back once a
+  plugin or adapter relies on one
+|===
+
+An adapter receiving `childArgs` may use any unreserved unprefixed name. A
+plugin prefix may not equal a reserved name or an adapter name, and two
+plugins may not declare the same prefix (the second is not loaded, with a
+warning, as for adapter tags).
+
+=== Step extensions
+
+A fourth plugin axis next to commands, scenario types and flow adapters.
+
+[source,json]
+----
+"axn-dev": {
+  "stepExtensions": [{ "name": "recast", "prefix": "recast", "module": "./dist/step-ext.js" }]
+}
+----
+
+[source,ts]
+----
+interface StepExtension {
+  kind: "check" | "observe";
+  /** Runs before the step; its return value is handed to `after`. */
+  before?(el: FlowStepElement, step: ParsedStep, ctx: FlowAdapterContext): unknown | Promise<unknown>;
+  after?(el: FlowStepElement, step: ParsedStep, outcome: StepOutcome, state: unknown,
+         ctx: FlowAdapterContext): StepExtensionResult | void | Promise<StepExtensionResult | void>;
+  /** Container elements (e.g. `<recast-render>` in `<video>`): once per recording. */
+  recordingStop?(el: FlowStepElement, rec: FlowRecordingResult, ctx: FlowAdapterContext): StepExtensionResult | void | Promise<...>;
+}
+interface StepOutcome { output?: string; error?: unknown; startMs: number; endMs: number }
+interface StepExtensionResult { assertions?: AssertionResult[]; evidence?: EvidenceArtifact[]; metrics?: MetricRecord[] }
+----
+
+* *Failure policy comes from `kind`.* An error in an `observe` extension is a
+  warning and never changes the flow's result. A `check` may fail the step,
+  like an assert.
+* *Opt-in by presence.* An extension runs only where its element is written;
+  TTS and rendering cost nothing for steps without one.
+* *Asserts stay where they are.* `assert` is conceptually the built-in `check`
+  extension, but its special cases (`fresh`, screenshot and LLM judges, the
+  per-step sink, `<assertions>` blocks, evaluation in both `flow.ts` and
+  `pw-spec.ts`) are not moved in the first PR.
+
+Where extensions run:
+
+* Adapter flows: in the engine process, around each step. Full support.
+* `runner="pw"`: inside the `playwright test` child process, where nested
+  asserts are evaluated too; `pw-spec.ts` loads the extensions there.
+* Orchestrator flows: steps go out in batches, so there is no per-step
+  `before`/`after`. The run warns once, as it does for traces.
+
+==== What the recording context gains
+
+Additions to `FlowAdapterRecording` (`ctx.recording`, PR #13), all optional
+for adapters:
+
+[cols="1,3"]
+|===
+| Member | Purpose
+
+| `startedAt: number`
+| epoch ms of the recording start, for cue and edit times
+
+| `mark(title)`
+| write a marker into the trace; adapters implement it as
+  `context.tracing.group(title)` + `groupEnd()`
+
+| `boxOf(target?)`
+| viewport size and the box of `target`, or of the element the last step
+  acted on when `target` is omitted (the human pointer knows it)
+|===
+
+And on `<video>`: `size="1920x1080"`, default `flow.video.size` in
+`config.yaml`, passed to `page.screencast.start({ size })`. Without it the
+screencast records at 800×450, which any zoom upscales visibly.
+
+=== Step files
+
+A step file's children travel with the step:
+
+[source,xml]
+----
+<!-- steps/magnolia/select-asset.xml -->
+<step src="select-asset.ts">Select the asset
+  <zoom level="1.6" hold="true"/>
+  <recast-narrate>We pick the photo straight from the Assets app.</recast-narrate>
+</step>
+----
+
+A reference merges children *per tag*, like attributes: the caller's element
+replaces the file's element with the same tag, tags the caller does not write
+are inherited, and an empty element (`<recast-narrate/>`) removes the inherited
+one. Validation of unknown names runs after the merge.
+
+=== Gherkin
+
+Under a producing step, a deeper-indented `*` line is a child element, with the
+custom-tag grammar (`<ident> [value] k=v …`). A deeper-indented `Then` stays a
+nested assert. Today any other deeper line is an error
+(`flow-gherkin.ts:531`), so nothing existing changes meaning. Block headers
+gain attributes: `* video "name" trace=true size=1920x1080:` (today `video`
+accepts only a quoted name, `flow-gherkin.ts:584-589`, which also leaves PR
+#13's `trace=` unreachable from a `.feature`).
+
+[source,gherkin]
+----
+* video "flip-image" trace=true size=1920x1080:
+  * recast-render voice=nova out="dist/videos/{flow}/{video}.mp4"
+  Given step "jcrLogin" desc="Log in to AdminCentral"
+  And step "selectItem" path=/insurance-veritaz/car.jpg desc="Select the car photo"
+    * zoom level=1.6 hold=true
+  And step "clickAction" label="AI image editor" desc="Open it in the AI Image Editor"
+    * speed rate=4
+    * recast-narrate "Our AI Image Editor opens right inside Assets."
+    Then the output contains "Flip Horizontal"
+  And step "waitForSave" desc="Saving"
+    * cut
+----
+
+=== Native video editing
+
+Zoom, cut and speed are decided during the run and applied afterwards, so they
+are engine features: the engine owns the timeline (each step's start, end and
+description) and the adapter knows each step's element.
+
+[cols="1,3"]
+|===
+| Element | Meaning
+
+| `<zoom level="1.6" [target="…"] [hold="true"]/>`
+| zoom onto `target`, or the step's own element, for the step's duration
+  (`hold`: until the next step that zooms or narrates)
+
+| `<cut/>`
+| the step runs and is checked, but its footage is removed
+
+| `<speed rate="4"/>`
+| the step's footage plays at `rate`
+|===
+
+While a `<video>` records, the engine writes `<video>.edit.json` beside the
+`.webm`, `.zip` and `.srt` (normalised coordinates, times from `startedAt`):
+
+[source,json]
+----
+{ "version": 1, "video": "flip-image.webm", "trace": "flip-image.zip", "captions": "flip-image.srt",
+  "viewport": { "width": 1920, "height": 1080 },
+  "steps":  [{ "startMs": 0, "endMs": 2140, "description": "Log in to AdminCentral" }],
+  "zooms":  [{ "startMs": 5200, "endMs": 7900, "x": 0.31, "y": 0.42, "level": 1.6, "hold": true }],
+  "cuts":   [{ "startMs": 15000, "endMs": 31000 }],
+  "speeds": [{ "startMs": 8000, "endMs": 12000, "rate": 4 }] }
+----
+
+A small built-in render (`ffmpeg` `trim`/`concat` and `zoompan`, no easing
+refinements) applies it when asked; `ffmpeg` is an optional dependency, needed
+only to render an edit list that has zooms, cuts or speeds. Renderer plugins
+read the same file.
+
+=== The recast plugin (`axn-dev-recast`)
+
+Claims the prefix `recast`. It adds what the engine does not do: voiceover and
+its narration freezes, eased zoom with pan stabilisation, click ripples, music,
+intro and outro, burned-in subtitles.
+
+[cols="1,3"]
+|===
+| Element | Effect
+
+| `<recast-narrate>text</recast-narrate>`
+| spoken text for the step when it should differ from its description
+  (trace marker `__recast_narrate__: …`); `hidden="true"` keeps it out of the subtitles
+
+| `<recast-wait-for-narration/>`
+| hold the video until the narration has finished
+
+| `<recast-highlight [target] [text] [color]/>`
+| text highlight, via `boxOf`
+
+| `<recast-show-url/>`
+| URL bar for this step
+
+| `<recast-render …/>` (in `<video>`)
+| per-video render options
+|===
+
+The engine's own capabilities are not re-exposed: the human pointer draws the
+cursor (`cursorOverlay` stays off by default), types and paces; captions come
+from step descriptions (`subtitlesFromSrt`); zoom, cut and speed come from the
+edit list (mapped to recast's `enrichZoomFromReport`, `hideSteps` and
+`speedUp`).
+
+Render options, highest first: `axn-dev recast` flags > `<recast-render>` >
+`recast:` in `config.yaml` > recast defaults.
+
+[source,yaml]
+----
+recast:
+  render: manual                         # or after-flow
+  output: dist/videos/{flow}/{video}.mp4 # optional stable copy
+  voiceover: { provider: openai, voice: nova }
+  speed: { idle: 3 }
+  cursorOverlay: false
+  render-options: { format: mp4, resolution: 1080p, embedSubtitles: true }
+----
+
+When and where:
+
+* The flow records evidence only. `axn-dev recast <evidence-dir | report.json>
+  [--video <name>] [--out <path>] [--voice …]` renders later, any number of
+  times, without re-running the flow; recast caches TTS by text and voice.
+  `render: after-flow` renders when the flow ends; a render failure is a
+  warning.
+* The result always lands in the evidence folder
+  (`<flow dir>/.reports/evidence/<flow>-<timestamp>/<video>.recast.mp4`,
+  `evidenceDirFor`, `flow-util.ts:1593`) and is attached to the report.
+  `output`/`out=`/`--out` additionally copies it to a stable path with the
+  placeholders `{flow}`, `{video}`, `{scenario}`, `{date}`, relative to the
+  git root.
+* Each recording is staged in its own folder before rendering: a folder source
+  must hold a file named `trace.zip`, and a zip source takes the first `.webm`
+  beside it (recast `src/pages/page-videos.ts:38`).
+
+=== Verified so far
+
+Probe on 2026-12-03, playwright-core 1.64.1, playwright-recast `4caf0b9`
+(0.23.0), recorded as `pw-spec.ts` and `mgnl-base` do (`page.screencast` plus
+`context.tracing`):
+
+* `tracing.group(title)` writes a `before` event with that `title`; recast reads
+  markers from any action title (`src/parse/trace-parser.ts:77-107`), so the
+  engine can write them without `test.step`.
+* Rendering the zip: three narration markers became three subtitle cues, the
+  zoom marker was applied, both clicks got cursor and ripple, `speedUp` turned
+  9.4 s into 5.64 s. Frames at 1.45 s, 1.75 s and 5.2 s show screencast and
+  trace in sync without an offset.
+* `intro()`/`outro()` need a video file; text cards exist only in `renderSuite`.
+
+Not verified: TTS, `burnSubtitles` (the local `ffmpeg` has no `ass` filter),
+`embedSubtitles`, `enrichZoomFromReport` with edit-list zooms, recast's
+scene grouping with `tracingGroup` parents (`narration-subtitles.ts:102` looks
+for `test.step`, so `highlight duration="narration"` may lose its scope), and
+the drawn cursor under a crop-zoom.
+
+=== Delivery
+
+. *PR A, core:* `childArgs`, the dispatch, `FLOW_RESERVED_CHILD_TAGS`, prefixed
+  extension tags, the step-extension registry with `check`/`observe`, the
+  step-file merge, Gherkin child lines and block attributes; adapter flows and
+  `runner="pw"`.
+. *PR B, core:* `ctx.recording.startedAt`/`mark`/`boxOf`, `<video size>`,
+  `<zoom>`/`<cut>`/`<speed>`, `<video>.edit.json`, the optional ffmpeg render.
+. *axn-dev-mgnl:* `mark` and `boxOf` in `mgnl-base`, traces in `videoStop`.
+. *axn-dev-recast:* the `recast-*` elements and `axn-dev recast`.
+
+=== Tests that must fail without their change
+
+* A `<recast-x>` child reaches its extension and not `childArgs`; an
+  unprefixed unknown child reaches `childArgs`; `<assert>` is unchanged.
+* A plugin claiming `zoom`, or an unprefixed tag, or a second plugin with the
+  same prefix, is refused with a warning.
+* An `observe` extension that throws leaves the step passed; a `check` that
+  fails marks it failed.
+* `<recast-render>` in `<video>` is not dispatched as a step.
+* Step file plus caller: per-tag replacement, inheritance, removal by an empty
+  element.
+* A step's description excludes child-element text.
+* Gherkin: a deeper `*` line becomes a child element; `video "x" trace=true:`
+  parses; a deeper non-`*`, non-`Then` line is still an error.
+* Orchestrator flows with extension elements warn once.
