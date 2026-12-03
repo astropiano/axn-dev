@@ -142,7 +142,7 @@ Feature: example - how late is it
 
 `<picture name="after-login" [selector=".data-grid"] [fullPage="true"]/>`:: (tsAdapter + orchestrator) captures a screenshot at that exact point in the step order — viewport by default, a single element with `selector`, or the whole scrollable page with `fullPage`. Saved as a PNG in the run's evidence dir.
 
-`<video name="segment">...</video>`:: (tsAdapter + orchestrator) records a video while the enclosed steps run. Steps inside `<video>` execute normally; the orchestrator's `videoStart(name, dir)`/`videoStop(name)` hooks drive the recording (see "Orchestrator contract" below). Saved as `.webm` in the evidence dir.
+`<video name="segment">...</video>`:: (tsAdapter + orchestrator) records a video while the enclosed steps run. Steps inside `<video>` execute normally; the orchestrator's `videoStart(name, dir)`/`videoStop(name)` hooks drive the recording (see "Orchestrator contract" below). Saved as `.webm` in the evidence dir, with a `.srt` of the described steps beside it. `trace="true"` (or `--trace`, or `flow.trace: true` in config.yaml) also writes a Playwright trace `.zip`; `--no-trace` turns it off for the run.
 
 ### Reusable step files
 

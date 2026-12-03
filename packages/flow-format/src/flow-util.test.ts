@@ -52,6 +52,21 @@ describe("loadFlowsFromFile — evidence steps", () => {
     expect(full).toMatchObject({ type: "picture", name: "full", fullPage: true });
   });
 
+  it("parses <video trace> as true, false, or absent, and rejects anything else", () => {
+    const flowWith = (attr: string) =>
+      writeFlow(
+        "video-trace.xml",
+        `<?xml version="1.0"?><flows><flow name="t" adapter="x"><steps>
+           <video name="v"${attr}><step action="a"/></video>
+         </steps></flow></flows>`,
+      );
+    const traceOf = (attr: string) => loadFlowsFromFile(flowWith(attr))[0].steps[0].trace;
+    expect(traceOf(' trace="true"')).toBe(true);
+    expect(traceOf(' trace="false"')).toBe(false);
+    expect(traceOf("")).toBeUndefined();
+    expect(() => loadFlowsFromFile(flowWith(' trace="yes"'))).toThrow(/<video name="v">: trace must be "true" or "false", got "yes"/);
+  });
+
   it("parses <video> with nested steps in order", () => {
     const file = writeFlow(
       "video.xml",

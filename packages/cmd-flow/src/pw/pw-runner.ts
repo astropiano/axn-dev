@@ -16,6 +16,7 @@ import { expandStepArgs } from "../env-expand.js";
 
 interface PwUnit {
   type: string;
+  trace?: boolean; // video: also write a Playwright trace of the segment
   description?: string;
   value?: string;
   src?: string;
@@ -47,6 +48,7 @@ function toUnit(step: ParsedStep, ctx: {
   flowDir: string;
   runDir: string;
   adapterPathFor: (step: ParsedStep) => string | null;
+  traceFor?: (step: ParsedStep) => boolean;
 }): PwUnit {
   const u: PwUnit = {
     type: step.type,
@@ -64,6 +66,7 @@ function toUnit(step: ParsedStep, ctx: {
     attr: step.attr,
     url: step.url,
     collect: step.collect,
+    ...(step.type === "video" && ctx.traceFor?.(step) ? { trace: true } : {}),
   };
   if (step.type === "script" && (!step.adapter || step.adapter === "tsAdapter")) {
     if (step.src) {
@@ -90,8 +93,10 @@ export async function runFlowWithPlaywright(opts: {
   tsxBin: string;
   adapterPathFor: (step: ParsedStep) => string | null;
   failOnUnavailableMetric?: boolean;
+  /** Whether a <video> also writes a Playwright trace (flag, trace=, config). */
+  traceFor?: (step: ParsedStep) => boolean;
 }): Promise<FlowResult> {
-  const { flow, filePath, baseUrl, env, tsxBin, adapterPathFor, failOnUnavailableMetric } = opts;
+  const { flow, filePath, baseUrl, env, tsxBin, adapterPathFor, failOnUnavailableMetric, traceFor } = opts;
   const flowDir = dirname(filePath);
   const start = Date.now();
 
@@ -111,7 +116,7 @@ export async function runFlowWithPlaywright(opts: {
       : undefined,
     messageAdapter: flow.scenarios.find((s) => s.adapter)?.adapter,
     model: flow.models[0],
-    units: flow.steps.map((s) => toUnit(s, { env, flowDir, runDir, adapterPathFor })),
+    units: flow.steps.map((s) => toUnit(s, { env, flowDir, runDir, adapterPathFor, traceFor })),
     failOnUnavailableMetric,
   };
 

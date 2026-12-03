@@ -93,6 +93,22 @@ export interface FlowAdapterContext {
    * at a person's pace, navigate by clicks — else `instant`.
    * Absent on engines older than this field — treat that as `instant`. */
   pointer?: FlowAdapterPointer;
+  /** Set inside a `<video>`: what the recording should also capture.
+   * Absent outside a recording and on engines older than this field. */
+  recording?: FlowAdapterRecording;
+}
+
+/** What a `<video>` asks the adapter to capture besides the video. */
+export interface FlowAdapterRecording {
+  /** Also write a Playwright trace (screenshots on) of the segment, and
+   * return its path from videoStop as `{ video, trace }`. */
+  trace: boolean;
+}
+
+/** What videoStop wrote: the video, and the trace when one was asked for. */
+export interface FlowVideoFiles {
+  video?: string;
+  trace?: string;
 }
 
 /** Pointer motion the engine chose for a step; see pointer.ts. */
@@ -129,8 +145,12 @@ export interface FlowAdapter {
    * `dir`. The adapter of the block's steps records it; without these two
    * methods a `<video>` there fails the flow. */
   videoStart?(name: string, dir: string, ctx: FlowAdapterContext): Promise<void> | void;
-  /** Stop the recording `videoStart` began; returns the file it wrote. */
-  videoStop?(name: string, ctx: FlowAdapterContext): Promise<string | void> | string | void;
+  /** Stop the recording `videoStart` began; returns the file it wrote, or
+   * `{ video, trace }` when `ctx.recording.trace` asked for a trace too. */
+  videoStop?(
+    name: string,
+    ctx: FlowAdapterContext,
+  ): Promise<string | FlowVideoFiles | void> | string | FlowVideoFiles | void;
   /** Releases what run() opened (browsers, sessions, child processes).
    * Called once per flow after its last step — also when a step failed or
    * the run was interrupted — after which the instance is dropped, so an

@@ -1010,6 +1010,12 @@ const dashboardStyles = `<style>
     background: #000;
   }
 
+  .evidence-file {
+    align-self: center;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
   .evidence-thumb img,
   .evidence-thumb video {
     width: 100%;

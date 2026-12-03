@@ -52,6 +52,18 @@ an existing directory also registers that directory
 as a workspace repo. See link:architecture.adoc[Architecture →
 Configuration].
 
+=== Flow recordings (`flow:`)
+
+[source,yaml]
+----
+flow:
+  trace: true             # every <video> also writes a Playwright trace (default false)
+----
+
+The default for `axn-dev flow` recordings. `trace="true|false"` on a `<video>`
+overrides it, and `--trace` / `--no-trace` override both for one run. A value
+other than `true` or `false` fails the run.
+
 === Serve dashboard themes (`serve:`)
 
 `axn-dev serve` themes its dashboard with pluggable theme files; the
