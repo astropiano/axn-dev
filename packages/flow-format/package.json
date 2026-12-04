@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/flow-format",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "axn-dev flow format — XML flow parser, types, reports, and manual flow runner",
   "type": "module",
   "exports": {

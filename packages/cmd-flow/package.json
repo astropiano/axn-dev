@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/cmd-flow",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "axn-dev flow command — XML-defined flow tests against scenarios",
   "type": "module",
   "exports": {

@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/cmd-dotenv",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "axn-dev backup/restore commands — dotenv file backup and restore",
   "type": "module",
   "exports": {

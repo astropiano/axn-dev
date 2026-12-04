@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/know-nav-ripwire",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "axn-dev code navigator: ripwire — callers, callees, implementations and references of a search hit",
   "type": "module",
   "exports": {
