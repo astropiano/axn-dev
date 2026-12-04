@@ -52,6 +52,10 @@ an existing directory also registers that directory
 as a workspace repo. See link:architecture.adoc[Architecture →
 Configuration].
 
+A step extension's section is also the lowest layer of its flow settings:
+`<section-settings>` in a flow, `AXN_<SECTION>__<KEY>` and
+`axn-dev flow --set <section>.<key>=<value>` override it, in that order.
+
 === Flow recordings (`flow:`)
 
 [source,yaml]

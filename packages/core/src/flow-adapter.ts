@@ -50,6 +50,8 @@ export interface FlowAdapterStep {
   adapter?: string;
   /** Remaining attributes, passed through as arguments. */
   args?: Record<string, string>;
+  /** Child elements no engine feature or step extension claims, in document order. */
+  childArgs?: import("./step-extension.js").FlowStepElement[];
 }
 
 /** Minimal scenario view handed to adapters. Engine-side fields pass
@@ -96,6 +98,11 @@ export interface FlowAdapterContext {
   /** Set inside a `<video>`: what the recording should also capture.
    * Absent outside a recording and on engines older than this field. */
   recording?: FlowAdapterRecording;
+  /** A plugin's settings for this step: `--set` > `AXN_<SECTION>__…` > the
+   * step's, containers' and flow's `<section-settings>` > config.yaml. Keys
+   * nobody set are absent — the plugin applies its own default.
+   * Absent on engines older than this field. */
+  settings?(section: string): Record<string, unknown>;
 }
 
 /** What a `<video>` asks the adapter to capture besides the video. */
@@ -156,6 +163,15 @@ export interface FlowAdapter {
    * the run was interrupted — after which the instance is dropped, so an
    * adapter never has to be reusable after teardown. */
   dispose?(ctx: FlowAdapterContext): Promise<void> | void;
+  /** Checks this adapter's steps before anything starts (unknown actions,
+   * missing arguments). Issues are collected over the whole flow. */
+  preflight?(steps: FlowAdapterPreflightStep[]): import("./step-extension.js").PreflightIssue[] | Promise<import("./step-extension.js").PreflightIssue[]>;
+}
+
+export interface FlowAdapterPreflightStep {
+  step: FlowAdapterStep;
+  /** e.g. `flow 'x' > video "flip-image" > step 4 "clickAction"` */
+  where: string;
 }
 
 export type FlowAdapterFactory = (base?: FlowAdapter) => FlowAdapter | Promise<FlowAdapter>;

@@ -74,6 +74,8 @@ export interface AxnDevManifest {
   scenarioTypes?: PluginScenarioTypeSpec[];
   /** Flow adapters contributed by this package. */
   flowAdapters?: PluginFlowAdapterSpec[];
+  /** Step extensions (child elements `<prefix>-…` of flow steps) contributed by this package. */
+  stepExtensions?: PluginStepExtensionSpec[];
   /** LLM judges (`that="llm"` evaluators) contributed by this package. */
   judges?: PluginJudgeSpec[];
   /** Flow metric collectors (`<metric collect="...">`) contributed by this package. */
@@ -82,6 +84,15 @@ export interface AxnDevManifest {
   deviceEnvResolvers?: PluginDeviceEnvSpec[];
   /** Code navigators contributed by this package. */
   codeNavigators?: PluginCodeNavigatorSpec[];
+}
+
+/** A step extension contributed by a plugin package. The module (see
+ * `entry`, default: the plugin entry) exports `stepExtension` or a default
+ * `StepExtension`; it is imported when a flow first uses the prefix. */
+export interface PluginStepExtensionSpec {
+  name: string;
+  prefix: string;
+  entry?: string;
 }
 
 /** A code navigator contributed by a plugin package. The navigator module
@@ -187,6 +198,7 @@ export function discoverPlugins(extraRoots: string[] = []): PluginPackage[] {
         !manifest?.commands?.length &&
         !manifest?.scenarioTypes?.length &&
         !manifest?.flowAdapters?.length &&
+        !manifest?.stepExtensions?.length &&
         !manifest?.judges?.length &&
         !manifest?.deviceEnvResolvers?.length &&
         !manifest?.codeNavigators?.length &&
@@ -316,6 +328,24 @@ export function pluginScenarioDrivers(pkg: PluginPackage): import("./driver.js")
         );
       }
       return driver as import("./driver.js").ScenarioDriver;
+    },
+  }));
+}
+
+/** Step-extension specs contributed by a plugin package — the prefix is known
+ * statically; the module is imported when a flow first uses it. */
+export function pluginStepExtensions(pkg: PluginPackage): import("./step-extension.js").StepExtensionSpec[] {
+  return (pkg.manifest.stepExtensions ?? []).map((spec) => ({
+    name: spec.name,
+    prefix: spec.prefix,
+    load: async () => {
+      const entry = spec.entry ? resolve(pkg.dir, spec.entry) : pluginEntry(pkg);
+      const mod = await import(pathToFileURL(entry).href);
+      const ext = mod.stepExtensions?.[spec.name] ?? mod.stepExtension ?? mod.default;
+      if (!ext || (ext.kind !== "check" && ext.kind !== "observe")) {
+        throw new Error(`Plugin '${pkg.name}' does not export a StepExtension for '${spec.name}'`);
+      }
+      return ext as import("./step-extension.js").StepExtension;
     },
   }));
 }

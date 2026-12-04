@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadFlowsFromFile } from "./flow-util.js";
+import { clearStepExtensions, registerStepExtension } from "@axn-dev/core";
 
 let tempDir: string;
 
@@ -395,5 +396,64 @@ describe("errors", () => {
 `)
       )
     ).toThrow(/duplicate flow name/);
+  });
+});
+
+describe(".feature child elements and settings", () => {
+  beforeEach(() => stepFile("select", `<step src="select.ts"/>`));
+  it("reads deeper '*' lines under a step as its child elements, deeper Then as asserts", () => {
+    const [flow] = loadFlowsFromFile(featureFile(`Feature: f
+  Scenario: s
+    When step "select" path=/car.jpg
+      * recast-narrate "Here is the car photo." pace=slow
+      * recast-settings voiceover.voice=onyx
+`));
+    const step = flow.steps[0];
+    expect(step.elements).toEqual([{ tag: "recast-narrate", attrs: { pace: "slow" }, text: "Here is the car photo." }]);
+    expect(step.settings).toEqual({ recast: { "voiceover.voice": "onyx" } });
+  });
+
+  it("still rejects a deeper line that is neither '*' nor Then", () => {
+    expect(() => loadFlowsFromFile(featureFile(`Feature: f
+  Scenario: s
+    When step "select"
+      something else
+`))).toThrow(/unexpected indented line/);
+  });
+
+  it("takes trace= on a video block, and settings and claimed elements inside it apart from its steps", () => {
+    registerStepExtension({ name: "recast", prefix: "recast", load: async () => ({ kind: "observe" }) });
+    try {
+      const [flow] = loadFlowsFromFile(featureFile(`Feature: f
+  Scenario: s
+    * video "flip" trace=true:
+      * recast-settings output="dist/{video}.mp4"
+      * recast-intro src=intro.mp4
+      When step "select"
+`));
+      const video = flow.steps[0];
+      expect(video.trace).toBe(true);
+      expect(video.settings).toEqual({ recast: { output: "dist/{video}.mp4" } });
+      expect(video.elements).toEqual([{ tag: "recast-intro", attrs: { src: "intro.mp4" } }]);
+      expect(video.children?.map((c) => c.src)).toEqual(["steps/select.ts"]);
+    } finally {
+      clearStepExtensions();
+    }
+  });
+
+  it("rejects an unknown attribute on a video block", () => {
+    expect(() => loadFlowsFromFile(featureFile(`Feature: f
+  Scenario: s
+    * video "flip" size=1920x1080:
+      When step "select"
+`))).toThrow(/video "flip": unexpected 'size=1920x1080'/);
+  });
+
+  it("takes flow settings from the frontmatter as dotted keys", () => {
+    const [flow] = loadFlowsFromFile(featureFile(`Feature: f
+  Scenario: s
+    When step "select"
+`, `settings:\n  recast:\n    voiceover: { voice: nova, speed: 1.1 }\n`));
+    expect(flow.settings).toEqual({ recast: { "voiceover.voice": "nova", "voiceover.speed": "1.1" } });
   });
 });
