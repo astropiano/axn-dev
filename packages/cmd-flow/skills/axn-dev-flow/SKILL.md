@@ -173,6 +173,14 @@ Self-declared names must not reuse the engine's vocabulary — custom `<steps>` 
 
 Flow files are validated at load: required attributes, known `that` assertion types (`contains`, `num_responses`, `exitCode`, `screenshot`, `llm`, `duration`, `metric`, `script`) plus their per-type requirements, evidence `name`s, non-empty steps, unique flow names per file.
 
+### Child elements, step extensions and settings
+
+Child elements of a step other than `<assert>`: a name whose prefix an installed step extension claims (`<recast-narrate>`) runs that extension around the step (`check` = verdict like an assert, `observe` = never fails); an engine-reserved name (`zoom`, `cut`, `narrate`, …) is ignored with a warning; anything else reaches the adapter as `step.childArgs`. Adapter flows only — browser flows warn and ignore them.
+
+Plugin settings: `<section-settings key="v" nested.key="v"/>` directly in `<flow>`, in `<video>`/`<repeat>`/`<metric>`, or in a step; read via `ctx.settings("section")`. Precedence, highest first: `--set section.key=value` > `AXN_<SECTION>__<KEY>` > step > containers (innermost first) > flow > `config.yaml` `section:` > plugin defaults.
+
+Preflight runs before any scenario starts (settings schema, unclaimed elements, unknown `<flow>` attributes, step tags no installed adapter serves, `adapter=` names that are neither a plugin nor a script file, plugins' and adapters' own checks). `--check` runs only preflight; `--strict` makes warnings fatal.
+
 ### Evidence capture
 
 `<picture>` and `<video>` are inline step units — like `<assertions>` they can sit anywhere between steps. Artifacts are written to `flows/.reports/evidence/<flow>-<timestamp>/` (alongside the JSON reports in the gitignored `.reports/` dir) and listed in the JSON report under `flows[].evidence` (`{kind, name, path}`). The `axn-dev serve` report view renders screenshots inline and plays videos.
@@ -372,6 +380,12 @@ axn-dev flow -f flows/e2e.xml --quiet --report junit.xml --report-format junit
 
 # List registered adapters and their claimed tags
 axn-dev flow list-adapters
+
+# Check a flow without running it (settings, unclaimed elements, plugin checks)
+axn-dev flow -f flows/demo.xml --check
+
+# Override a plugin setting for one run
+axn-dev flow -f flows/demo.xml --set recast.voiceover.voice=onyx
 ```
 
 ## How it works

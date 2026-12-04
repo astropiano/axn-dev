@@ -91,7 +91,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { load as loadYaml } from "js-yaml";
-import { FLOW_RESERVED_STEP_NAMES } from "@axn-dev/core";
+import { FLOW_RESERVED_STEP_NAMES, settingsSectionOf, stepExtensionPrefixOf, type FlowStepElement } from "@axn-dev/core";
 import {
   expandStepRefs,
   normalizeRunnerName,
@@ -533,6 +533,12 @@ function parseSteps(
           i++;
           continue;
         }
+        // `* <tag> [value] [k=v …]` under a step: a child element, like one nested in XML
+        if (nm && nm[1] === "*") {
+          addChildLine(step, parseElementLine(file, n, nm[2]));
+          i++;
+          continue;
+        }
         throw new FeatureError(file, n.no, `unexpected indented line '${n.text}'`);
       }
       break;
@@ -580,13 +586,59 @@ function assertToAttrs(a: ParsedAssertion): Record<string, any> {
   return out;
 }
 
+function parseElementLine(file: string, line: GLine, text: string): FlowStepElement {
+  const cm = text.match(CUSTOM_TAG_RE);
+  if (!cm) throw new FeatureError(file, line.no, `expected a child element '<tag> [value] [key=value …]' — got '${text}'`);
+  const attrs: Record<string, string> = {};
+  let value: string | undefined;
+  for (const t of tokenize(cm[2])) {
+    if (t.key) attrs[t.key] = t.val;
+    else if (value === undefined) value = t.val;
+    else throw new FeatureError(file, line.no, `<${cm[1]}>: one value only, then key=value — got '${t.val}'`);
+  }
+  return { tag: cm[1], attrs, ...(value ? { text: value } : {}) };
+}
+
+function addChildLine(target: ParsedStep, el: FlowStepElement): void {
+  const section = settingsSectionOf(el.tag);
+  if (section) {
+    const settings = (target.settings ??= {});
+    settings[section] = Object.keys(el.attrs).length === 0 ? {} : { ...(settings[section] ?? {}), ...el.attrs };
+  } else {
+    target.elements = [...(target.elements ?? []), el];
+  }
+}
+
+/** A block's lines that are settings or a step extension's elements, not steps. */
+function blockParts(children: ParsedStep[]): Pick<ParsedStep, "children" | "elements" | "settings"> {
+  const holder: ParsedStep = { type: "block", children: [] };
+  for (const c of children) {
+    const isPart = !!settingsSectionOf(c.type) || !!stepExtensionPrefixOf(c.type);
+    if (isPart) addChildLine(holder, { tag: c.type, attrs: { ...(c.args ?? {}) }, ...(c.value ? { text: c.value } : {}) });
+    else holder.children!.push(c);
+  }
+  return {
+    children: holder.children,
+    ...(holder.elements ? { elements: holder.elements } : {}),
+    ...(holder.settings ? { settings: holder.settings } : {}),
+  };
+}
+
 function makeBlock(file: string, line: GLine, kind: string, arg: string, children: ParsedStep[]): ParsedStep {
   if (kind === "video" || kind === "stopwatch") {
-    const m = arg.match(/^"([^"]+)"$/);
+    const m = arg.match(/^"([^"]+)"\s*(.*)$/s);
     if (!m) {
       throw new FeatureError(file, line.no, `${kind} needs a quoted name — '${kind} "name":'`);
     }
-    return { type: kind, name: m[1], children };
+    const block: ParsedStep = { type: kind, name: m[1], ...blockParts(children) };
+    for (const t of tokenize(m[2])) {
+      if (kind === "video" && t.key === "trace" && (t.val === "true" || t.val === "false")) {
+        block.trace = t.val === "true";
+      } else {
+        throw new FeatureError(file, line.no, `${kind} "${m[1]}": unexpected '${t.key ? `${t.key}=${t.val}` : t.val}'${kind === "video" ? ' — video takes trace=true|false' : ""}`);
+      }
+    }
+    return block;
   }
   // repeat — 'repeat 5:', 'repeat 5 times:', 'repeat 10 times at 80%:'
   const m = arg.match(/^(\d+)\s*(?:times?)?(?:\s*(?:,|at)\s*([\d.]+%?)\s*(?:success|passing|rate)?)?$/i);
@@ -602,7 +654,25 @@ function makeBlock(file: string, line: GLine, kind: string, arg: string, childre
       throw new FeatureError(file, line.no, `repeat success rate out of range — use (0,1] or 1–100%`);
     }
   }
-  return { type: "repeat", num: parseInt(m[1], 10), success, children };
+  return { type: "repeat", num: parseInt(m[1], 10), success, ...blockParts(children) };
+}
+
+/** `settings:` in the frontmatter — section → nested mapping — as dotted strings, like `<x-settings>`. */
+function frontmatterSettings(file: string, raw: unknown): Record<string, Record<string, string>> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new FeatureError(file, 1, `frontmatter 'settings' must map a section to its settings`);
+  const out: Record<string, Record<string, string>> = {};
+  const flatten = (node: unknown, path: string, into: Record<string, string>) => {
+    if (node && typeof node === "object" && !Array.isArray(node)) {
+      for (const [k, v] of Object.entries(node)) flatten(v, path ? `${path}.${k}` : k, into);
+    } else into[path] = String(node);
+  };
+  for (const [section, value] of Object.entries(raw as Record<string, unknown>)) {
+    const into: Record<string, string> = {};
+    flatten(value, "", into);
+    out[section] = into;
+  }
+  return out;
 }
 
 // ── Section / flow assembly ───────────────────────────────────────────────
@@ -780,6 +850,7 @@ export function loadFlowsFromFeatureFile(filePath: string): ParsedFlow[] {
   }));
   const fmEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(fm?.env ?? {})) fmEnv[k] = String(v);
+  const fmSettings = frontmatterSettings(filePath, fm?.settings);
   const fmTags: string[] = fm?.tags
     ? (Array.isArray(fm.tags) ? fm.tags : [fm.tags]).map(String)
     : [];
@@ -844,6 +915,7 @@ export function loadFlowsFromFeatureFile(filePath: string): ParsedFlow[] {
         steps: [...bg, ...bodySteps],
         assertions: [],
         tags: fmTags.length + sc.tags.length ? [...fmTags, ...sc.tags] : undefined,
+        ...(fmSettings ? { settings: fmSettings } : {}),
       };
       flow.userMessage = flow.steps.find((s) => s.type === "message")?.value ?? "";
       flow.steps = expandStepRefs(flow.steps, flowDir, includeSpecs);

@@ -97,6 +97,9 @@ Notes:
 | `flowAdapters[].extends` | Optional base adapter name — its resolved instance is passed to your module's factory
 | `flowAdapters[].wantsScenario` | `true` → the flow engine starts the scenario, probes readiness, and passes `ctx.baseUrl` before `run()`
 | `flowAdapters[].entry`   | Optional adapter module path, relative to package root (defaults to the package entry)
+| `stepExtensions[].name`  | Step extension name (diagnostics)
+| `stepExtensions[].prefix`| Tag prefix it claims: `<prefix>-<name>` child elements and `<prefix>-settings`. Lowercase letters and digits; a reserved name, an adapter's name or an already claimed prefix is refused with a warning
+| `stepExtensions[].entry` | Optional module path, relative to package root (defaults to the package entry); exports `stepExtensions[name]`, `stepExtension` or a default
 | `judges[].name`          | Flow judge name — used by `judge="<name>"` (or `judge="<name>/<arg>"`) on `that="llm"` asserts
 | `judges[].entry`         | Optional judge module path, relative to package root (defaults to the package entry)
 | `deviceEnvResolvers[].name` | Device-env resolver name (diagnostics only)
@@ -262,6 +265,64 @@ Dispatch rules in a flow file:
 * `<my-tag .../>` — custom tags dispatch to the adapter declaring the tag in `flowAdapters[].tags`; attributes pass through as `step.args`
 
 `axn-dev flow list-adapters` shows the registered adapters and their tags.
+
+An adapter also gets:
+
+* `step.childArgs` — the step's child elements no step extension claimed, as
+  `{ tag, attrs, text?, childArgs? }`, in document order;
+* `ctx.settings("<section>")` — that section's settings resolved for this step
+  (see Contributing a step extension);
+* an optional `preflight(steps)` hook, called before any scenario starts with
+  every step the adapter will run (as it will see them) and where each sits;
+  return `{ severity, where, message, hint? }` issues — an unknown `action=`
+  or a missing required argument belongs here, not in `run()`.
+
+== Contributing a step extension
+
+A step extension acts on child elements of flow steps that carry its prefix,
+in adapter flows. It never runs the step itself.
+
+[source,json]
+----
+"axn-dev": {
+  "stepExtensions": [{ "name": "recast", "prefix": "recast", "entry": "./dist/step-ext.js" }]
+}
+----
+
+[source,ts]
+----
+import type { StepExtension } from "@axn-dev/core";
+
+export const stepExtension: StepExtension = {
+  kind: "observe",                       // "check" may fail the step, like an assert
+  settings: {                            // checked by core in preflight
+    "voiceover.voice": { type: "string", scopes: ["flow", "container", "step"] },
+    "render.resolution": { enum: ["720p", "1080p"], scopes: ["flow", "container"] },
+  },
+  before: (el, step, ctx) => ({ at: Date.now() }),
+  after: (el, step, outcome, state, ctx) => {
+    const s = ctx.settings?.("recast") ?? {};
+    return { evidence: [], checks: [] };
+  },
+  recordingStop: (el, rec, ctx) => { /* elements on a <video>: rec.video, rec.trace, rec.captions */ },
+  preflight: ({ elements, envNames }) =>
+    envNames.includes("OPENAI_API_KEY") ? [] : [{ severity: "error", where: elements[0]?.where ?? "", message: "OPENAI_API_KEY is not set" }],
+};
+----
+
+* An error in an `observe` extension is a warning; in a `check` extension it
+  is a failed check. Check verdicts land in the report as assertions with
+  `that` = the element's tag.
+* `ctx.settings(section)` merges, lowest first: `config.yaml`'s section, the
+  flow's `<section-settings>`, the containers', the step's,
+  `AXN_<SECTION>__<KEY>`, `--set section.key=value`. Apply your own defaults
+  under it. Values typed `number` or `boolean` in `settings` arrive as such;
+  the rest are strings.
+* `preflight` sees every element you claimed with its scope, place and
+  resolved settings, plus the *names* of the set environment variables —
+  never their values.
+
+Design and rationale: `docs/flow-step-extensions.adoc`.
 
 == Contributing a device-env resolver
 

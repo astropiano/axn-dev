@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { XMLParser } from "fast-xml-parser";
-import { getWorktreeInfo, getWorktreeInfoAsync, flowDirNames, FLOW_RESERVED_STEP_NAMES } from "@axn-dev/core";
+import { getWorktreeInfo, getWorktreeInfoAsync, flowDirNames, FLOW_RESERVED_STEP_NAMES, settingsSectionOf, stepExtensionPrefixOf, type FlowStepElement } from "@axn-dev/core";
 import type { AxnDevConfig } from "@axn-dev/core";
 import { validateFlow } from "./flow-validation.js";
 import { loadFlowsFromFeatureFile } from "./flow-gherkin.js";
@@ -143,6 +143,11 @@ export interface ParsedStep {
   /** metric: metric names to collect over the children (from collect="a,b").
    *  Defaults to ["duration"]; <stopwatch> is sugar for collect="duration". */
   collect?: string[];
+  /** Child elements other than asserts and settings, in document order. On a
+   *  container only those a step extension claims (the rest are its steps). */
+  elements?: FlowStepElement[];
+  /** `<section-settings>` written here: section → dotted key → value. */
+  settings?: Record<string, Record<string, string>>;
 }
 
 export interface ParsedFlow {
@@ -169,6 +174,10 @@ export interface ParsedFlow {
   steps: ParsedStep[];
   assertions: ParsedAssertion[];
   tags?: string[];
+  /** `<section-settings>` written directly in <flow>. */
+  settings?: Record<string, Record<string, string>>;
+  /** Attributes on <flow> the engine does not know; preflight reports them. */
+  unknownAttributes?: string[];
 }
 
 export interface AssertionResult {
@@ -427,6 +436,60 @@ function elementTag(node: OrderedNode): string | null {
   return null;
 }
 
+function toElement(node: OrderedNode, tag: string): FlowStepElement {
+  const inner = node[tag] as OrderedNode[];
+  const kids = inner.flatMap((c) => {
+    const t = elementTag(c);
+    return t ? [toElement(c, t)] : [];
+  });
+  const text = nodeText(node, tag);
+  return { tag, attrs: { ...nodeAttrs(node) }, ...(text ? { text } : {}), ...(kids.length ? { childArgs: kids } : {}) };
+}
+
+function addSettings(into: Record<string, Record<string, string>>, section: string, attrs: Record<string, string>): void {
+  // An empty element clears what was set before it in the same place
+  into[section] = Object.keys(attrs).length === 0 ? {} : { ...(into[section] ?? {}), ...attrs };
+}
+
+/** A step's child elements other than its asserts: settings apart, the rest in order. */
+function stepChildren(children: OrderedNode[] | undefined): Pick<ParsedStep, "elements" | "settings"> {
+  const elements: FlowStepElement[] = [];
+  const settings: Record<string, Record<string, string>> = {};
+  for (const c of children ?? []) {
+    const tag = elementTag(c);
+    if (!tag || tag === "assert" || tag === "assertions") continue;
+    const section = settingsSectionOf(tag);
+    if (section) addSettings(settings, section, nodeAttrs(c));
+    else elements.push(toElement(c, tag));
+  }
+  return {
+    ...(elements.length ? { elements } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
+  };
+}
+
+/** A container's children: its steps, and the settings and extension elements written among them. */
+function containerChildren(children: OrderedNode[]): Pick<ParsedStep, "children" | "elements" | "settings"> {
+  const steps: ParsedStep[] = [];
+  const elements: FlowStepElement[] = [];
+  const settings: Record<string, Record<string, string>> = {};
+  for (const c of children) {
+    const tag = elementTag(c);
+    const section = tag ? settingsSectionOf(tag) : undefined;
+    if (tag && section) addSettings(settings, section, nodeAttrs(c));
+    else if (tag && stepExtensionPrefixOf(tag)) elements.push(toElement(c, tag));
+    else {
+      const step = stepNodeToParsedStep(c);
+      if (step) steps.push(step);
+    }
+  }
+  return {
+    children: steps,
+    ...(elements.length ? { elements } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
+  };
+}
+
 /** Convert one ordered-parse node inside <steps> to a ParsedStep. Returns
  * null for non-element nodes (text, comments). */
 /** Nested <assert>/<assertions> children of a step node — step-scoped
@@ -462,7 +525,10 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
     const value = attrs.value ?? text;
     const description = desc || (attrs.value ? text : undefined);
     const nested = nestedAsserts(child.usermessage as OrderedNode[]);
-    return { type: "message", value, description, adapter: attrs.adapter, assertions: nested.length ? nested : undefined };
+    return {
+      type: "message", value, description, adapter: attrs.adapter, assertions: nested.length ? nested : undefined,
+      ...stepChildren(child.usermessage as OrderedNode[]),
+    };
   }
 
   if (child.step !== undefined || child.script !== undefined) {
@@ -487,6 +553,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
       adapter: attrs.adapter,
       value: stepValue,
       assertions: nested.length ? nested : undefined,
+      ...stepChildren(child[tag] as OrderedNode[]),
     };
   }
 
@@ -509,9 +576,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
   }
 
   if (child.video !== undefined) {
-    const inner = (child.video as OrderedNode[])
-      .map(stepNodeToParsedStep)
-      .filter((s): s is ParsedStep => s !== null);
+    const inner = containerChildren(child.video as OrderedNode[]);
     const trace = attrs.trace === undefined ? undefined : String(attrs.trace);
     if (trace !== undefined && trace !== "true" && trace !== "false") {
       throw new Error(`<video name="${attrs.name}">: trace must be "true" or "false", got "${trace}"`);
@@ -519,7 +584,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
     return {
       type: "video",
       name: attrs.name,
-      children: inner,
+      ...inner,
       ...(trace !== undefined ? { trace: trace === "true" } : {}),
       description: desc || undefined,
     };
@@ -542,14 +607,12 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
   }
 
   if (child.repeat !== undefined) {
-    const inner = (child.repeat as OrderedNode[])
-      .map(stepNodeToParsedStep)
-      .filter((s): s is ParsedStep => s !== null);
+    const inner = containerChildren(child.repeat as OrderedNode[]);
     return {
       type: "repeat",
       num: parseRepeatNum(attrs.num),
       success: parseRepeatSuccess(attrs.success),
-      children: inner,
+      ...inner,
       description: desc || nodeText(child, "repeat") || undefined,
     };
   }
@@ -558,9 +621,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
   // <stopwatch> is sugar for <metric collect="duration">.
   if (child.metric !== undefined || child.stopwatch !== undefined) {
     const tag = child.metric !== undefined ? "metric" : "stopwatch";
-    const inner = (child[tag] as OrderedNode[])
-      .map(stepNodeToParsedStep)
-      .filter((s): s is ParsedStep => s !== null);
+    const inner = containerChildren(child[tag] as OrderedNode[]);
     const collect = (attrs.collect ?? "")
       .split(",")
       .map((s) => s.trim())
@@ -569,7 +630,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
       type: "metric",
       name: attrs.id ?? attrs.name,
       collect: collect.length > 0 ? collect : ["duration"],
-      children: inner,
+      ...inner,
       description: desc || undefined,
     };
   }
@@ -616,6 +677,7 @@ function stepNodeToParsedStep(child: OrderedNode): ParsedStep | null {
     adapter: attrs.adapter,
     args: stepArgs,
     assertions: nested.length ? nested : undefined,
+    ...stepChildren((child as Record<string, unknown>)[tag] as OrderedNode[]),
   };
 }
 
@@ -658,6 +720,26 @@ function orderedStepsForFlow(orderedDoc: OrderedNode[], flowIndex: number): Pars
     if (step) steps.push(step);
   }
   return steps;
+}
+
+const FLOW_ATTRIBUTES = new Set(["name", "description", "orchestrator", "runner", "adapter", "base-url", "baseUrl", "include"]);
+
+/** `<section-settings>` written directly in the i-th <flow>, and its unknown attributes. */
+function orderedFlowExtras(orderedDoc: OrderedNode[], flowIndex: number): Pick<ParsedFlow, "settings" | "unknownAttributes"> {
+  const flowsNode = orderedDoc.find((n) => n.flows !== undefined)?.flows as OrderedNode[] | undefined;
+  const flowNode = (flowsNode ?? []).filter((n) => n.flow !== undefined)[flowIndex];
+  if (!flowNode) return {};
+  const settings: Record<string, Record<string, string>> = {};
+  for (const c of (flowNode.flow as OrderedNode[]) ?? []) {
+    const tag = elementTag(c);
+    const section = tag ? settingsSectionOf(tag) : undefined;
+    if (section) addSettings(settings, section, nodeAttrs(c));
+  }
+  const unknown = Object.keys(nodeAttrs(flowNode)).filter((a) => !FLOW_ATTRIBUTES.has(a));
+  return {
+    ...(Object.keys(settings).length ? { settings } : {}),
+    ...(unknown.length ? { unknownAttributes: unknown } : {}),
+  };
 }
 
 /** The ordered children of the <steps> element of the i-th <flow>, or null. */
@@ -827,6 +909,30 @@ function loadStepFile(filePath: string): ParsedStep {
  * resolve relative to the step file's directory. Refs may nest (a step file
  * can itself hold an action=/file= ref) — cycles are an error.
  */
+/** A reference's child elements over its step file's, per tag: the caller's
+ * elements replace the file's of that tag, an empty one removes them. */
+function mergeElements(file?: FlowStepElement[], caller?: FlowStepElement[]): FlowStepElement[] | undefined {
+  if (!caller?.length) return file;
+  const callerTags = new Set(caller.map((e) => e.tag));
+  const isEmpty = (e: FlowStepElement) => Object.keys(e.attrs).length === 0 && !e.text && !e.childArgs?.length;
+  const out = [...(file ?? []).filter((e) => !callerTags.has(e.tag)), ...caller.filter((e) => !isEmpty(e))];
+  return out.length ? out : undefined;
+}
+
+/** A reference's settings over its step file's, per key; an empty element clears the section. */
+function mergeSettings(
+  file?: Record<string, Record<string, string>>,
+  caller?: Record<string, Record<string, string>>,
+): Record<string, Record<string, string>> | undefined {
+  if (!caller) return file;
+  const out: Record<string, Record<string, string>> = { ...(file ?? {}) };
+  for (const [section, attrs] of Object.entries(caller)) {
+    if (Object.keys(attrs).length === 0) delete out[section];
+    else out[section] = { ...(out[section] ?? {}), ...attrs };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function expandStepRefs(
   steps: ParsedStep[],
   flowDir: string,
@@ -882,12 +988,18 @@ export function expandStepRefs(
 
     const { action: _action, file: _file, ...refArgs } = step.args ?? {};
     const mergedArgs = { ...(loaded.args ?? {}), ...refArgs };
+    const elements = mergeElements(loaded.elements, step.elements);
+    const settings = mergeSettings(loaded.settings, step.settings);
+    const assertions = [...(loaded.assertions ?? []), ...(step.assertions ?? [])];
     const merged: ParsedStep = {
       ...loaded,
       description: step.description ?? (step.value || undefined) ?? loaded.description,
       lang: step.lang ?? loaded.lang,
       runner: step.runner ?? loaded.runner,
       args: Object.keys(mergedArgs).length > 0 ? mergedArgs : undefined,
+      elements,
+      settings,
+      assertions: assertions.length ? assertions : undefined,
     };
 
     return expand(merged, [...stack, file]);
@@ -941,6 +1053,7 @@ export function loadFlowsFromFile(filePath: string): ParsedFlow[] {
     // File-level default: <flows runner="pw"> applies to flows without their own runner=
     flow.runner ??= normalizeRunnerName(parsed?.flows?.runner);
     const ordered = orderedDoc ? orderedStepsForFlow(orderedDoc, i) : null;
+    if (orderedDoc) Object.assign(flow, orderedFlowExtras(orderedDoc, i));
     if (ordered) {
       flow.steps = ordered;
       // Keep flow.assertions as the flattened union (execution semantics:

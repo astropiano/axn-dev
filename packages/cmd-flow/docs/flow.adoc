@@ -408,6 +408,52 @@ Rules:
 * Step files may reference further step files; circular references are an
   error.
 
+=== Child elements, step extensions and settings
+
+A step may carry child elements besides `<assert>`. Each goes to one place:
+
+* a name whose prefix an installed *step extension* claims (`<recast-narrate>`
+  for the `recast` plugin) goes to that extension, which runs around the step
+  (`check` extensions report verdicts like asserts, `observe` extensions never
+  change the result);
+* a name the engine holds for later (`zoom`, `cut`, `narrate`, … — see
+  `FLOW_RESERVED_CHILD_TAGS`) is ignored with a warning;
+* anything else reaches the adapter as `step.childArgs`.
+
+On a `<video>` only claimed elements are elements; every other child is a step.
+Step extensions run in adapter flows; browser flows (orchestrator,
+`runner="pw"`) ignore them with a preflight warning.
+
+*Settings.* A plugin reads its settings with `ctx.settings("<section>")`. Write
+them as `<section-settings key="value" nested.key="value"/>` directly in
+`<flow>`, in a container (`<video>`, `<repeat>`, `<metric>`) or in a step;
+values take `${VAR:-default}`. The nearest wins, and the run beats the file:
+
+. `--set <section>.<key>=<value>` (repeatable)
+. `AXN_<SECTION>__<KEY>` in the environment (`__` per nesting level)
+. the step's `<section-settings>`, then its containers' (innermost first), then the flow's
+. the `<section>:` block in `config.yaml` (repo over global)
+. the plugin's defaults
+
+[source,xml]
+----
+<flow name="demo" adapter="mgnl-compose">
+  <recast-settings voiceover.provider="openai" voiceover.voice="nova"/>
+  <steps>
+    <video name="flip-image">
+      <recast-settings render.resolution="1080p"/>
+      <step action="openApp" app="dam">
+        <recast-narrate>All images live in the Assets app.</recast-narrate>
+      </step>
+    </video>
+  </steps>
+</flow>
+----
+
+A step file's elements and settings are inherited by its callers; a caller's
+element of the same tag replaces the file's, an empty one removes it. Design
+and rationale: `docs/flow-step-extensions.adoc` at the repo root.
+
 === Reserved names
 
 The engine owns a fixed vocabulary. Self-declared names — custom step tags
@@ -633,6 +679,26 @@ channel but always run headless and never attach, so a comparison against a
 reference stays repeatable. Interactive runs set `AXN_DEV_INTERACTIVE=1` in
 the step environment. Plugin adapters read the same settings with
 `browserSettings(ctx.env)` from `@axn-dev/core`.
+
+=== Preflight (`--check`, `--strict`)
+
+After loading, and before any scenario starts, every selected flow goes through
+preflight: settings against the schema each step extension declares (unknown
+key with a "did you mean", wrong type, wrong scope), elements and settings no
+installed plugin claims, unknown `<flow>` attributes, step tags no installed
+adapter serves (with a hint: settings or extension elements written as a step,
+a near miss such as `<reapeat>`, an `adapter=` that is not installed), an
+`adapter=` that is neither a plugin nor a script file (it lists the paths it
+looked at), then
+each extension's and each adapter's own `preflight` check. Errors stop the run before anything
+costly; warnings print. `--check` runs preflight alone and exits;
+`--strict` turns warnings into errors.
+
+[source,bash]
+----
+axn-dev flow -f flows/demo.xml --check
+axn-dev flow -f flows/demo.xml --set recast.voiceover.voice=onyx --strict
+----
 
 === Plugin adapters
 

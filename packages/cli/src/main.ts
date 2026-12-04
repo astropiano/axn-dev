@@ -14,12 +14,14 @@ import {
   pluginCommands,
   pluginScenarioDrivers,
   pluginFlowAdapters,
+  pluginStepExtensions,
   pluginFlowJudges,
   pluginFlowMetrics,
   pluginDeviceEnvResolvers,
   pluginCodeNavigators,
   registerScenarioDriver,
   registerFlowAdapter,
+  registerStepExtension,
   registerFlowJudge,
   registerFlowMetric,
   registerDeviceEnvResolver,
@@ -67,6 +69,10 @@ for (const pkg of plugins) {
   // importing adapter modules.
   for (const spec of pluginFlowAdapters(pkg)) {
     registerFlowAdapter(spec);
+  }
+  // Step extensions — prefixes register now, modules load on first use.
+  for (const spec of pluginStepExtensions(pkg)) {
+    registerStepExtension(spec);
   }
   // Flow judges — names register now, judge modules load on first judge="name".
   for (const spec of pluginFlowJudges(pkg)) {

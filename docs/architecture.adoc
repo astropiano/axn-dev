@@ -199,6 +199,10 @@ registrations land in a second, invisible registry.
 
 See link:plugins.adoc[Writing a Plugin] for the full contract.
 
+Step child elements, the planned step-extension axis and native video
+editing are designed in link:flow-step-extensions.adoc[Step extensions]
+(proposed).
+
 == Skills
 
 Each package may ship `skills/<name>/SKILL.md`. `axn-dev install --skills`
