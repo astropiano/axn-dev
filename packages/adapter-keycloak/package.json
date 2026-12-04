@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/adapter-keycloak",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "axn-dev flow adapter: keycloak — create/delete/reset Keycloak users in flow steps",
   "type": "module",
   "exports": {
