@@ -110,6 +110,11 @@ export interface FlowAdapterRecording {
   /** Also write a Playwright trace (screenshots on) of the segment, and
    * return its path from videoStop as `{ video, trace }`. */
   trace: boolean;
+  /** The `<video name>` being recorded. */
+  name: string;
+  /** Writes a marker into the trace. Present when the recording adapter
+   * implements `mark`. */
+  mark?(title: string): Promise<void>;
 }
 
 /** What videoStop wrote: the video, and the trace when one was asked for. */
@@ -152,6 +157,9 @@ export interface FlowAdapter {
    * `dir`. The adapter of the block's steps records it; without these two
    * methods a `<video>` there fails the flow. */
   videoStart?(name: string, dir: string, ctx: FlowAdapterContext): Promise<void> | void;
+  /** Write a marker into the running recording's trace, as
+   * `context.tracing.group(title)` + `groupEnd()`; a no-op without a trace. */
+  mark?(title: string, ctx: FlowAdapterContext): Promise<void> | void;
   /** Stop the recording `videoStart` began; returns the file it wrote, or
    * `{ video, trace }` when `ctx.recording.trace` asked for a trace too. */
   videoStop?(
