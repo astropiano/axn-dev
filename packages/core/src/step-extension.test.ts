@@ -5,6 +5,7 @@ import {
   parseSetFlags,
   registerStepExtension,
   resolveSettings,
+  schemaFor,
   settingsFromEnv,
   settingsSectionOf,
   stepExtension,
@@ -114,5 +115,23 @@ describe("settings", () => {
 
   it("leaves a ${VAR} value to run time", () => {
     expect(checkSettings({ "voiceover.speed": "${SPEED:-1}" }, { "voiceover.speed": { type: "number" } }, "flow", "w", "recast")).toEqual([]);
+  });
+});
+
+describe("wildcard settings keys", () => {
+  const schema = { "narrators.*.speed": { type: "number" as const }, narrator: { type: "string" as const } };
+
+  it("matches one segment per *", () => {
+    expect(schemaFor(schema, "narrators.host.speed")?.type).toBe("number");
+    expect(schemaFor(schema, "narrators.host.extra.speed")).toBeUndefined();
+    expect(schemaFor(schema, "narrator")?.type).toBe("string");
+  });
+
+  it("checks types and reports typos under a wildcard", () => {
+    expect(checkSettings({ "narrators.host.speed": "fast" }, schema, "flow", "w", "recast")[0].message)
+      .toContain("'narrators.host.speed' must be a number");
+    expect(checkSettings({ "narrators.host.vioce": "x" }, schema, "flow", "w", "recast")[0].message)
+      .toContain("unknown setting 'narrators.host.vioce'");
+    expect(checkSettings({ "narrators.host.speed": "1.1" }, schema, "flow", "w", "recast")).toEqual([]);
   });
 });

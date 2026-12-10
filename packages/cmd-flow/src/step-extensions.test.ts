@@ -24,6 +24,7 @@ const adapterPreflight: string[] = [];
 let checkPasses = true;
 let observeThrows = false;
 let extraIssues: PreflightIssue[] = [];
+const stopFailed: (boolean | undefined)[] = [];
 
 function writeFlow(name: string, inner: string, flowAttrs = "", flowChildren = ""): string {
   const file = join(TMP, name);
@@ -54,6 +55,7 @@ const observe: StepExtension = {
   },
   recordingStop: (el, rec) => {
     events.push(`recordingStop:${el.tag}:${rec.name}:${rec.video ? "video" : "-"}`);
+    stopFailed.push(rec.failed);
     return { evidence: [{ kind: "video", name: `${rec.name}.edited`, path: `${rec.video}.edited` }] };
   },
   preflight: (input) => {
@@ -77,13 +79,18 @@ beforeAll(() => {
     load: (): FlowAdapter => {
       let target = "";
       return {
-        run: (step) => {
+        run: async (step, ctx) => {
+          if (step.args?.do === "mark") await ctx.recording?.mark?.(`m:${ctx.recording.name}`);
+          if (step.args?.do === "throw") throw new Error("step broke");
           events.push(`run:${step.args?.do}`);
           childArgs.push(step.childArgs);
           return `DID ${step.args?.do}`;
         },
         videoStart: (name, dir) => {
           target = join(dir, `${name}.webm`);
+        },
+        mark: (title) => {
+          events.push(`mark:${title}`);
         },
         videoStop: () => {
           writeFileSync(target, "fake video");
@@ -99,7 +106,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 afterEach(() => {
-  for (const list of [events, childArgs, settingsSeen, preflightInputs, adapterPreflight]) list.length = 0;
+  for (const list of [events, childArgs, settingsSeen, preflightInputs, adapterPreflight, stopFailed]) list.length = 0;
   checkPasses = true;
   observeThrows = false;
   extraIssues = [];
@@ -158,6 +165,31 @@ describe("step extensions in an adapter flow", () => {
 
     await new FlowCommand().execute(["-f", file]);
     expect(settingsSeen.slice(-2).map((s) => s.voice)).toEqual(["step", "video"]);
+  });
+
+  it("calls recordingStop once per extension used only on steps inside the video", async () => {
+    const file = writeFlow(
+      "inside.xml",
+      `<video name="clip"><step adapter="ext-rec" do="a"><demo-narrate>x</demo-narrate></step><step adapter="ext-rec" do="b"><demo-narrate>y</demo-narrate></step></video>`,
+    );
+    await new FlowCommand().execute(["-f", file]);
+    expect(events.filter((e) => e.startsWith("recordingStop"))).toEqual(["recordingStop:demo-narrate:clip:video"]);
+  });
+
+  it("tells recordingStop whether a step inside the video failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await new FlowCommand().execute(["-f", writeFlow("ok-video.xml", `<video name="clip"><step adapter="ext-rec" do="a"><demo-narrate>x</demo-narrate></step></video>`)]);
+    checkPasses = false;
+    await new FlowCommand().execute(["-f", writeFlow("check-video.xml", `<video name="clip"><step adapter="ext-rec" do="a"><demo-narrate>x</demo-narrate><gate-expect/></step></video>`)]).catch(() => {});
+    checkPasses = true;
+    await new FlowCommand().execute(["-f", writeFlow("throw-video.xml", `<video name="clip"><step adapter="ext-rec" do="throw"><demo-narrate>x</demo-narrate></step></video>`)]).catch(() => {});
+    expect(stopFailed).toEqual([undefined, true, true]);
+  });
+
+  it("hands the adapter's mark and the video name to ctx.recording", async () => {
+    const file = writeFlow("mark.xml", `<video name="clip"><step adapter="ext-rec" do="mark"/></video>`);
+    await new FlowCommand().execute(["-f", file]);
+    expect(events).toEqual(["mark:m:clip", "run:mark"]);
   });
 
   it("hands a <video>'s elements the finished recording, and keeps what they return as evidence", async () => {
@@ -271,5 +303,23 @@ describe("preflight", () => {
       resolver: new SettingsResolver(() => undefined),
     });
     expect(issues.map((i) => i.message)).toContain("step extensions run only in adapter flows; this browser flow ignores them");
+  });
+});
+
+describe("SettingsResolver with wildcard keys", () => {
+  it("coerces and lets the flow beat config per key", () => {
+    const r = new SettingsResolver(() => ({ narrators: { host: { voice: "nova", speed: "1.0" } } }));
+    r.schemas.set("recast", { "narrators.*.speed": { type: "number" }, "narrators.*.voice": { type: "string" } });
+    const s = r.resolve("recast", [{ recast: { "narrators.host.speed": "0.9" } }], {});
+    expect(s).toEqual({ narrators: { host: { voice: "nova", speed: 0.9 } } });
+  });
+
+  it("reads AXN_RECAST__NARRATORS__HOST__VOICE, and --set beats it", () => {
+    const r = new SettingsResolver(() => ({ narrators: { host: { voice: "nova" } } }), { recast: { narrators: { host: { voice: "shimmer" } } } });
+    r.schemas.set("recast", { "narrators.*.voice": { type: "string" } });
+    expect(r.resolve("recast", [], { AXN_RECAST__NARRATORS__HOST__VOICE: "onyx" })).toEqual({ narrators: { host: { voice: "shimmer" } } });
+    const plain = new SettingsResolver(() => ({}));
+    plain.schemas.set("recast", { "narrators.*.voice": { type: "string" } });
+    expect(plain.resolve("recast", [], { AXN_RECAST__NARRATORS__HOST__VOICE: "onyx" })).toEqual({ narrators: { host: { voice: "onyx" } } });
   });
 });
