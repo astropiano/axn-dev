@@ -19,8 +19,29 @@ function flowFile(name: string, body: string, flowAttrs = ""): string {
   return file;
 }
 const load = (file: string) => loadFlowsFromFile(file)[0];
+const TEXT_TODAY = "One click opens the,& more.";
 
 describe("step child elements", () => {
+  it("keeps the inner markup of an element with element children, in order", () => {
+    const f = load(flowFile("markup.xml", `<steps><step action="x"><recast-narrate narrator="guest">One click opens the <emphasis>AI Image Editor</emphasis>, <break time="400ms"/> &amp; more.</recast-narrate></step></steps>`));
+    const el = f.steps[0].elements![0];
+    expect(el.markup).toBe('One click opens the <emphasis>AI Image Editor</emphasis>, <break time="400ms"/> &amp; more.');
+    expect(el.text).toBe(TEXT_TODAY);
+    const plain = load(flowFile("plain.xml", `<steps><step action="x"><recast-narrate>Plain &amp; simple</recast-narrate></step></steps>`));
+    expect(plain.steps[0].elements![0].markup).toBeUndefined();
+  });
+
+  it("keeps numeric text in markup as written", () => {
+    const f = load(flowFile("numbers.xml", `<steps><step action="x"><recast-narrate>Version <emphasis>6.40</emphasis> and <emphasis>007</emphasis> <break time="2s"/> 1e3</recast-narrate></step></steps>`));
+    expect(f.steps[0].elements![0].markup).toBe('Version <emphasis>6.40</emphasis> and <emphasis>007</emphasis> <break time="2s"/> 1e3');
+  });
+
+  it("keeps the author's spacing around markup, collapsing runs of whitespace", () => {
+    const f = load(flowFile("spacing.xml", `<steps><step action="x"><recast-narrate>(<emphasis>x</emphasis>) "<emphasis>q</emphasis>" The <emphasis>AI</emphasis>s,
+        <break time="400ms"/>  done.</recast-narrate></step></steps>`));
+    expect(f.steps[0].elements![0].markup).toBe('(<emphasis>x</emphasis>) "<emphasis>q</emphasis>" The <emphasis>AI</emphasis>s, <break time="400ms"/> done.');
+  });
+
   it("keeps every child but the asserts in order, and the description free of their text", () => {
     const f = load(flowFile("children.xml", `<steps>
       <step src="a.ts">Select the car
@@ -33,7 +54,7 @@ describe("step child elements", () => {
     expect(step.assertions).toHaveLength(1);
     expect(step.elements).toEqual([
       { tag: "option", attrs: { key: "k" }, text: "v" },
-      { tag: "recast-narrate", attrs: {}, text: "Spoken", childArgs: [{ tag: "b", attrs: {}, text: "text" }] },
+      { tag: "recast-narrate", attrs: {}, text: "Spoken", markup: "Spoken <b>text</b>", childArgs: [{ tag: "b", attrs: {}, text: "text" }] },
     ]);
   });
 

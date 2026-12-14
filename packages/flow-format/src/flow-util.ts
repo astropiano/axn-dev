@@ -291,7 +291,7 @@ export function extractEmittedMetrics(output: string): { output: string; metrics
 /** A captured evidence artifact: a screenshot, a video segment, the
  * Playwright trace of a segment, or its captions (.srt of step descriptions). */
 export interface EvidenceArtifact {
-  kind: "picture" | "video" | "trace" | "captions";
+  kind: "picture" | "video" | "trace" | "captions" | "file";
   /** Artifact name from the flow (e.g. "after-login") */
   name: string;
   /** Absolute path of the captured file */
@@ -403,7 +403,10 @@ const orderParser = new XMLParser({
   attributeNamePrefix: "",
   textNodeName: "#text",
   preserveOrder: true,
-  trimValues: true,
+  // Untrimmed and unconverted, so element markup keeps the author's spacing and "6.40" stays "6.40";
+  // nodeText and nodeAttrs trim per value, as the trimming parse did.
+  trimValues: false,
+  parseTagValue: false,
   isArray: (name) => flowXmlArrays.has(name),
 });
 
@@ -413,14 +416,15 @@ interface OrderedNode {
 }
 
 function nodeAttrs(node: OrderedNode): Record<string, string> {
-  return (node[":@"] as Record<string, string> | undefined) ?? {};
+  const attrs = (node[":@"] as Record<string, string> | undefined) ?? {};
+  return Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, String(v).trim()]));
 }
 
 function nodeText(node: OrderedNode, tag: string): string {
   const children = node[tag] as OrderedNode[] | undefined;
   if (!children) return "";
   const text = children
-    .map((c) => (typeof c === "object" && "#text" in c ? String(c["#text"]) : ""))
+    .map((c) => (typeof c === "object" && "#text" in c ? String(c["#text"]).trim() : ""))
     .join("")
     .trim();
   return text;
@@ -436,6 +440,24 @@ function elementTag(node: OrderedNode): string | null {
   return null;
 }
 
+const escapeXml = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function serializeOrdered(nodes: OrderedNode[]): string {
+  const pieces: string[] = [];
+  for (const n of nodes) {
+    if ("#text" in n) {
+      pieces.push(escapeXml(String(n["#text"])));
+      continue;
+    }
+    const t = elementTag(n);
+    if (!t) continue;
+    const attrs = Object.entries(nodeAttrs(n)).map(([k, v]) => ` ${k}="${escapeXml(v).replace(/"/g, "&quot;")}"`).join("");
+    const inner = serializeOrdered(n[t] as OrderedNode[]);
+    pieces.push(inner ? `<${t}${attrs}>${inner}</${t}>` : `<${t}${attrs}/>`);
+  }
+  return pieces.join("").replace(/\s+/g, " ").trim();
+}
+
 function toElement(node: OrderedNode, tag: string): FlowStepElement {
   const inner = node[tag] as OrderedNode[];
   const kids = inner.flatMap((c) => {
@@ -443,7 +465,14 @@ function toElement(node: OrderedNode, tag: string): FlowStepElement {
     return t ? [toElement(c, t)] : [];
   });
   const text = nodeText(node, tag);
-  return { tag, attrs: { ...nodeAttrs(node) }, ...(text ? { text } : {}), ...(kids.length ? { childArgs: kids } : {}) };
+  const markup = kids.length ? serializeOrdered(inner) : "";
+  return {
+    tag,
+    attrs: { ...nodeAttrs(node) },
+    ...(text ? { text } : {}),
+    ...(markup ? { markup } : {}),
+    ...(kids.length ? { childArgs: kids } : {}),
+  };
 }
 
 function addSettings(into: Record<string, Record<string, string>>, section: string, attrs: Record<string, string>): void {

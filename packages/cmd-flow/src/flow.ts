@@ -55,7 +55,7 @@ import { runFlowWithPlaywright } from "./pw/pw-runner.js";
 import { expandEnvVars, expandFlowEnv, expandStepArgs } from "./env-expand.js";
 import { combineGates, terminalGate, type RunObserver, type StepGate } from "./interactive.js";
 import { LiveSession } from "./live-session.js";
-import { SettingsResolver, adapterView, formatIssue, preflightBlocks, preflightFlow, runRecordingStop, runWithExtensions, splitElements, type ScopeSettings } from "./step-extensions.js";
+import { SettingsResolver, adapterView, claimedWithin, formatIssue, preflightBlocks, preflightFlow, runRecordingStop, runWithExtensions, splitElements, type ScopeSettings } from "./step-extensions.js";
 import { parseSetFlags } from "@axn-dev/core";
 import { parsePort, resolveInteractivePort, startInteractiveHost, type InteractiveHost } from "./interactive-host.js";
 
@@ -1271,19 +1271,25 @@ Examples:
           }
           evidenceDir ??= evidenceDirFor(this._resolvedFilePath!, flow.name);
           // Counted before videoStart, so the adapter can show its cursor from the first frame.
-          const recording: FlowAdapterRecording = { trace: this.traceFor(step) };
+          const recording: FlowAdapterRecording = { trace: this.traceFor(step), name };
           this.recordingDepth++;
           this.recordings.push(recording);
           try {
             const ctx = this.makeAdapterCtx(flow, step, env, { result: flowResult, scenario: flow.scenarios[0] });
+            if (adapter.mark) recording.mark = async (title) => { await adapter.mark!(title, ctx); };
             await adapter.videoStart(name, evidenceDir, ctx);
             const captions = new CaptionTrack();
+            let threw = false;
             try {
               for (const child of step.children ?? []) {
                 if (scope.stopped) break;
                 await captions.time(child.description, () => processStep(child, scope));
               }
+            } catch (err) {
+              threw = true;
+              throw err;
             } finally {
+              const failed = threw || scope.stopped;
               const files = videoFiles(await adapter.videoStop(name, ctx));
               const evidence = (flowResult.evidence ??= []);
               let srt: string | undefined;
@@ -1296,11 +1302,11 @@ Examples:
               else if (recording.trace) {
                 console.warn(`Warning: <video name="${name}">: adapter '${adapterName}' wrote no trace`);
               }
-              const claimed = splitElements(step.elements).claimed;
+              const claimed = claimedWithin(step);
               if (claimed.length) {
                 const r = await runRecordingStop(
                   claimed,
-                  { name, ...(files.video ? { video: files.video } : {}), ...(files.trace ? { trace: files.trace } : {}), ...(srt ? { captions: srt } : {}) },
+                  { name, ...(files.video ? { video: files.video } : {}), ...(files.trace ? { trace: files.trace } : {}), ...(srt ? { captions: srt } : {}), ...(failed ? { failed: true as const } : {}) },
                   ctx,
                   (m) => console.warn(`Warning: ${m}`),
                 );
