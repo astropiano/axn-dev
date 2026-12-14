@@ -7,6 +7,8 @@ import {
   hasFlowAdapter,
   leafPaths,
   resolveSettings,
+  schemaFor,
+  editDistance,
   settingsFromEnv,
   stepExtension,
   stepExtensionPrefixOf,
@@ -59,6 +61,27 @@ export function splitElements(elements: FlowStepElement[] | undefined): SplitEle
   return out;
 }
 
+/** A container's claimed elements for `recordingStop`: its own, then the first
+ * element of every other extension used on a step inside it (depth-first),
+ * so each extension hears of the recording once. */
+export function claimedWithin(step: ParsedStep): ClaimedElement[] {
+  const out = [...splitElements(step.elements).claimed];
+  const seen = new Set(out.map((c) => c.prefix));
+  const walk = (steps: ParsedStep[] | undefined) => {
+    for (const child of steps ?? []) {
+      for (const c of splitElements(child.elements).claimed) {
+        if (!seen.has(c.prefix)) {
+          seen.add(c.prefix);
+          out.push(c);
+        }
+      }
+      walk(child.children);
+    }
+  };
+  walk(step.children);
+  return out;
+}
+
 /** The step as an adapter sees it: its own child elements, without what extensions claimed. */
 export function adapterView(step: ParsedStep): FlowAdapterStep {
   const { elements, settings: _settings, ...rest } = step;
@@ -84,7 +107,7 @@ export class SettingsResolver {
     const config = this.config(section);
     const schema = this.schemas.get(section) ?? {};
     const attrs = scopes.flatMap((s) => (s?.[section] ? [expandStepArgs(s[section], env)] : []));
-    const known = [...new Set([...Object.keys(schema), ...leafPaths(config ?? {}), ...attrs.flatMap(Object.keys)])];
+    const known = [...new Set([...Object.keys(schema).filter((k) => !k.split(".").includes("*")), ...leafPaths(config ?? {}), ...attrs.flatMap(Object.keys)])];
     const tree = resolveSettings({
       config,
       scopes: attrs,
@@ -103,7 +126,7 @@ function coerce(tree: Record<string, unknown>, schema: Record<string, SettingSch
       out[k] = coerce(v as Record<string, unknown>, schema, path);
       continue;
     }
-    const type = schema[path]?.type;
+    const type = schemaFor(schema, path)?.type;
     if (typeof v === "string" && type === "number" && Number.isFinite(Number(v))) out[k] = Number(v);
     else if (typeof v === "string" && type === "boolean" && (v === "true" || v === "false")) out[k] = v === "true";
     else out[k] = v;
@@ -216,18 +239,6 @@ function unknownStepTag(tag: string, adapter: string | null, prefixes: Set<strin
   const known = [...ENGINE_STEP_TYPES, "step", "usermessage", ...flowAdapterSpecs().flatMap((s) => s.tags)];
   const near = known.find((k) => editDistance(k, tag) <= 2);
   return { message, hint: near ? `did you mean <${near}>?` : `set adapter="…" on it, or install the plugin whose adapter declares the tag` };
-}
-
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    prev = row;
-  }
-  return prev[b.length];
 }
 
 export interface PreflightOptions {

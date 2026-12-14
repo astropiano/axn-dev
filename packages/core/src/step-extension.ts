@@ -14,6 +14,9 @@ export interface FlowStepElement {
   attrs: Record<string, string>;
   /** The element's own text, trimmed; absent when empty. */
   text?: string;
+  /** The element's inner XML as written, when it has element children;
+   * runs of whitespace collapse to one space. */
+  markup?: string;
   childArgs?: FlowStepElement[];
 }
 
@@ -35,7 +38,7 @@ export interface StepCheckResult {
 }
 
 export interface StepExtensionEvidence {
-  kind: "picture" | "video" | "trace" | "captions";
+  kind: "picture" | "video" | "trace" | "captions" | "file";
   name: string;
   path: string;
 }
@@ -51,6 +54,8 @@ export interface FlowRecordingResult {
   video?: string;
   trace?: string;
   captions?: string;
+  /** Set when a step inside the recording failed or threw. */
+  failed?: true;
 }
 
 export interface PreflightIssue {
@@ -284,6 +289,31 @@ export function settingAt(tree: Tree, path: string): unknown {
   return node;
 }
 
+/** Levenshtein distance, for "did you mean" hints. */
+export function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+/** The schema entry for a dotted path: the exact key, else a key whose `*`
+ * segments each stand for exactly one segment (`narrators.*.voice`). */
+export function schemaFor(schema: Record<string, SettingSchema>, path: string): SettingSchema | undefined {
+  if (schema[path]) return schema[path];
+  const segs = path.split(".");
+  for (const [key, s] of Object.entries(schema)) {
+    const ks = key.split(".");
+    if (ks.length === segs.length && ks.every((k, i) => k === "*" || k === segs[i])) return s;
+  }
+  return undefined;
+}
+
 /** Checks one scope's written settings against a schema: unknown keys, types, enums, scopes. */
 export function checkSettings(
   attrs: Record<string, string>,
@@ -295,7 +325,7 @@ export function checkSettings(
   const issues: PreflightIssue[] = [];
   const known = Object.keys(schema);
   for (const [path, value] of Object.entries(attrs)) {
-    const s = schema[path];
+    const s = schemaFor(schema, path);
     if (!s) {
       const near = known.find((k) => k.toLowerCase() === path.toLowerCase() || k.endsWith(`.${path}`));
       issues.push({

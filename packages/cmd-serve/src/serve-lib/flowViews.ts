@@ -683,8 +683,8 @@ export function flowReportHtml(
     const evidenceThumb = (e: EvidenceArtifact): string => {
       const url = `/flow-evidence?path=${encodeURIComponent(e.path)}`;
       const name = escapeHtml(e.name);
-      if (e.kind === "trace" || e.kind === "captions") {
-        const label = e.kind === "trace" ? "trace .zip" : "captions .srt";
+      if (e.kind === "trace" || e.kind === "captions" || e.kind === "file") {
+        const label = { trace: "trace .zip", captions: "captions .srt", file: escapeHtml(e.path.split("/").pop() ?? "") }[e.kind];
         return `<a class="evidence-file" href="${url}" download title="${name}">${name} — ${label}</a>`;
       }
       const inner = e.kind === "video"
