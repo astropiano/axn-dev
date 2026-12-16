@@ -52,6 +52,35 @@ gitversion /showvariable MajorMinorPatch   # → 0.2.0 on BOTH repos
 pnpm publish:public
 ----
 
+IMPORTANT: before exporting, check the GitHub mirror for PRs merged to
+`main` that were never ported back. `repo-sync export` copies the whole
+internal surface and would *revert* them in the release commit. Port them
+first (`feat/gh-port-*` MR), then export.
+
+== Publishing to npm
+
+`pnpm publish:public` publishes every public package (`@axn-dev/*`) at the
+synced version. npm needs auth; how depends on the account's 2FA mode:
+
+- **2FA on writes (default):** every publish wants a TOTP —
+  `pnpm publish:public --otp=<6-digit code>`. Codes live ~30 s; the
+  recursive publish applies the same code to all packages, which fits the
+  window. If a later package still hits `EOTP`, re-run for the remaining
+  packages with a fresh code (npm rejects already-published versions —
+  publishing the same version again is a no-op error, not a corruption).
+- **Automation token:** create a granular access token on npmjs.com that
+  is allowed to bypass 2FA, put it in `~/.npmrc` as
+  `//registry.npmjs.org/:_authToken=...` — then `pnpm publish:public`
+  runs non-interactively (this is the CI-friendly path; classic tokens are
+  deprecated, use granular).
+- **Trusted publishing (OIDC):** npm's current direction — link each
+  package to the GitHub repo + a publish workflow under *Trusted
+  Publishers* on npmjs.com, publish from a GitHub Actions run with
+  `id-token: write` + `--provenance`; no OTP, no stored token.
+
+`npm whoami` checks auth; `npm publish --dry-run` in a package dir previews
+the tarball without it.
+
 == Version bumps
 
 GitVersion reads `+semver:` tokens in commit messages on the mainline:
@@ -67,11 +96,14 @@ default (`GitVersion.yml`), matching the internal versioning conventions.
 
 [source,bash]
 ----
-dotnet tool install -g GitVersion.Tool   # → `dotnet-gitversion`; or: brew install gitversion
+dotnet tool install -g GitVersion.Tool --version 6.4.0   # → `dotnet-gitversion`; or: brew install gitversion
 ----
 
 `version-next.mjs` tries `gitversion` then `dotnet-gitversion`.
 
-NOTE: GitVersion 6.x requires `next-version` to include the tag prefix
+NOTE: pin GitVersion 6.x — 7.x reads `GitVersion.yml` as a v7 config and
+rejects it (`GITVERSION_CONFIGURATION_VERSION=v6` does not rescue the v6
+`next-version` either). GitVersion 6.x requires `next-version` to include
+the tag prefix
 (`next-version: 'v0.1.0'`, not `'0.1.0'`) — a bare version string fails with
 "Failed to parse ... into a Semantic Version".
