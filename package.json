@@ -15,7 +15,8 @@
     "lint": "eslint packages/*/src/",
     "clean": "tsc -b --clean && rm -rf packages/*/dist",
     "version:sync": "node scripts/set-version.mjs",
-    "publish:public": "pnpm -r publish --access public"
+    "publish:public": "pnpm -r publish --access public",
+    "publish:stage": "pnpm -r stage publish --access public"
   },
   "keywords": [
     "cli",
@@ -39,7 +40,7 @@
       "sharp"
     ]
   },
-  "packageManager": "pnpm@10.30.3+sha512.c961d1e0a2d8e354ecaa5166b822516668b7f44cb5bd95122d590dd81922f606f5473b6d23ec6a5be05e7fcd18e8488d47d978bbe981872f1145d06e9a740017",
+  "packageManager": "pnpm@12.29.0+sha512.deae9ae2928a517c74b622f46829a861265c024d8a26f0900d551a894f026951b8c3a8bfa09cccda152d354adae29fdea33667f67ad6b19c079450a5239a2871",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/astropiano/axn-dev.git"

@@ -48,8 +48,11 @@ git tag v0.2.0 && git push --tags && git push
 # 6. Verify both sides agree
 gitversion /showvariable MajorMinorPatch   # → 0.2.0 on BOTH repos
 
-# 7. Publish (from either repo — versions are identical)
-pnpm publish:public
+# 7. Stage on npm (from the public checkout — see below)
+pnpm publish:stage
+
+# 8. A maintainer approves the staged versions (once, with 2FA)
+pnpm stage approve            # or on npmjs.com's staging page
 ----
 
 IMPORTANT: before exporting, check the GitHub mirror for PRs merged to
@@ -57,29 +60,48 @@ IMPORTANT: before exporting, check the GitHub mirror for PRs merged to
 internal surface and would *revert* them in the release commit. Port them
 first (`feat/gh-port-*` MR), then export.
 
-== Publishing to npm
+== Publishing to npm: staged, not direct
 
-`pnpm publish:public` publishes every public package (`@axn-dev/*`) at the
-synced version. npm needs auth; how depends on the account's 2FA mode:
+Publishing goes through npm's **staged publishing** — a release is staged
+first, then a maintainer approves it. Two reasons: npm's 2025/26 auth
+changes (2-hour session tokens, enforced 2FA on direct `publish`, and the
+announced end of bypass-2FA tokens for direct publishing in Feb 2027), and
+because a broken tarball should be caught *before* it is live.
 
-- **2FA on writes (default):** every publish wants a TOTP —
-  `pnpm publish:public --otp=<6-digit code>`. Codes live ~30 s; the
-  recursive publish applies the same code to all packages, which fits the
-  window. If a later package still hits `EOTP`, re-run for the remaining
-  packages with a fresh code (npm rejects already-published versions —
-  publishing the same version again is a no-op error, not a corruption).
-- **Automation token:** create a granular access token on npmjs.com that
-  is allowed to bypass 2FA, put it in `~/.npmrc` as
-  `//registry.npmjs.org/:_authToken=...` — then `pnpm publish:public`
-  runs non-interactively (this is the CI-friendly path; classic tokens are
-  deprecated, use granular).
-- **Trusted publishing (OIDC):** npm's current direction — link each
-  package to the GitHub repo + a publish workflow under *Trusted
-  Publishers* on npmjs.com, publish from a GitHub Actions run with
-  `id-token: write` + `--provenance`; no OTP, no stored token.
+[source,bash]
+----
+pnpm publish:stage   # = pnpm -r stage publish — stages every public
+                     # package; workspace:* deps are rewritten to the
+                     # release version in the staged tarballs
+pnpm stage list      # inspect what is staged
+pnpm stage view <stage-id>; pnpm stage download <stage-id>
+----
 
-`npm whoami` checks auth; `npm publish --dry-run` in a package dir previews
-the tarball without it.
+Staging needs any valid auth (`npm login` session is fine) and **never
+prompts for 2FA**. Approval is the only interactive step:
+
+[source,bash]
+----
+pnpm stage approve   # interactive picker over the staged versions; one
+                     # OTP covers the whole batch, packages publish in
+                     # dependency order
+# or: approve on npmjs.com (staging page) — same effect
+----
+
+CAUTION: run staging through `pnpm`, never `npm stage publish` — plain
+npm does not understand pnpm workspaces and would stage tarballs still
+containing literal `workspace:*` dependencies (uninstallable). Staged
+versions share the semver index: a version that is already staged cannot
+be staged or published again — reject it first
+(`pnpm stage reject <stage-id>…`, also a 2FA step).
+
+`pnpm publish:public` (direct `pnpm -r publish`) still exists but hits the
+session-token 2FA on every package and is the flow npm is retiring — keep
+it only as a fallback.
+
+Requirements: pnpm >= 11.3 for `pnpm stage` (the `packageManager` pin
+provides it), Node >= 22.14. `npm whoami` checks auth; the 2-hour npm
+session must be alive when staging and again when approving.
 
 == Version bumps
 
