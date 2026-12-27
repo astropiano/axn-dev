@@ -1,4 +1,6 @@
 packages:
   - "packages/*"
-onlyBuiltDependencies:
-  - sharp
+allowBuilds:
+  sharp: true
+  esbuild: false
+  protobufjs: false
