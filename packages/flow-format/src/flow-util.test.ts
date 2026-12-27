@@ -559,3 +559,81 @@ describe("emitted metrics — AXN_METRIC lines", () => {
     expect(extractEmittedMetrics("a\nb")).toEqual({ output: "a\nb", metrics: [] });
   });
 });
+
+describe("loadFlowsFromFile — flow-level <assertions>", () => {
+  it("keeps <assertions> blocks written directly under <flow>, in document order", () => {
+    const file = writeFlow(
+      "flow-level-asserts.xml",
+      `<?xml version="1.0"?>
+      <flows>
+        <flow name="f" orchestrator="orchestrators/simple.ts">
+          <description>d</description>
+          <scenarios><scenario name="s" service="x" adapter="tsAdapter"/></scenarios>
+          <steps>
+            <step src="a.ts">do the thing</step>
+          </steps>
+          <assertions desc="post-checks">
+            <assert that="exitCode" value="0"/>
+            <assert that="contains" value="done"/>
+          </assertions>
+        </flow>
+      </flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.steps.map((s) => s.type)).toEqual(["script", "assertions"]);
+    expect(flow.steps[1].assertions).toMatchObject([
+      { that: "exitCode", value: "0", description: "post-checks" },
+      { that: "contains", value: "done", description: "post-checks" },
+    ]);
+    // flow.assertions stays the flattened union used for execution
+    expect(flow.assertions).toMatchObject([
+      { that: "exitCode", value: "0" },
+      { that: "contains", value: "done" },
+    ]);
+  });
+
+  it("honours document order for flow-level blocks around <steps>", () => {
+    const file = writeFlow(
+      "flow-level-asserts-order.xml",
+      `<flows><flow name="f">
+        <assertions><assert that="contains" value="early"/></assertions>
+        <steps><step src="a.ts"/></steps>
+        <assertions><assert that="contains" value="late"/></assertions>
+      </flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.steps.map((s) => s.type)).toEqual(["assertions", "script", "assertions"]);
+    expect(flow.steps[0].assertions?.[0]).toMatchObject({ that: "contains", value: "early" });
+    expect(flow.steps[2].assertions?.[0]).toMatchObject({ that: "contains", value: "late" });
+  });
+
+  it("wraps a bare <assert> written directly under <flow>", () => {
+    const file = writeFlow(
+      "flow-level-assert.xml",
+      `<flows><flow name="f">
+        <steps><step src="a.ts"/></steps>
+        <assert that="exitCode" value="0"/>
+      </flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.steps.map((s) => s.type)).toEqual(["script", "assertions"]);
+    expect(flow.steps[1].assertions).toMatchObject([{ that: "exitCode", value: "0" }]);
+  });
+
+  it("still ignores flow metadata children", () => {
+    const file = writeFlow(
+      "flow-meta.xml",
+      `<flows><flow name="f">
+        <description>d</description>
+        <scenarios><scenario name="s" adapter="tsAdapter"/></scenarios>
+        <setup><models><model provider="ollama" name="m"/></models></setup>
+        <tags><tag>t</tag></tags>
+        <env><var name="A" value="1"/></env>
+        <steps><step src="a.ts"/></steps>
+        <orchestrator-settings x="1"/>
+      </flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.steps.map((s) => s.type)).toEqual(["script"]);
+  });
+});
