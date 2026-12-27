@@ -772,13 +772,31 @@ function orderedFlowExtras(orderedDoc: OrderedNode[], flowIndex: number): Pick<P
   };
 }
 
-/** The ordered children of the <steps> element of the i-th <flow>, or null. */
+/** The ordered step stream of the i-th <flow>: <steps> children plus
+ *  <assertions>/<assert> blocks written directly under <flow>, in document
+ *  order. null when the flow can't be found. */
 function orderedStepsChildren(orderedDoc: OrderedNode[], flowIndex: number): OrderedNode[] | null {
   const flowsNode = orderedDoc.find((n) => n.flows !== undefined)?.flows as OrderedNode[] | undefined;
   const flowNodes = (flowsNode ?? []).filter((n) => n.flow !== undefined);
   const flowChildren = flowNodes[flowIndex]?.flow as OrderedNode[] | undefined;
   if (!flowChildren) return null;
-  return (flowChildren.find((n) => n.steps !== undefined)?.steps as OrderedNode[] | undefined) ?? [];
+  // The ordered step stream: <steps> unwraps its children in place;
+  // <assertions>/<assert> written directly under <flow> (legacy placement,
+  // usually after </steps>) join the stream at their document position —
+  // other flow children (scenarios, setup, tags, env, ...) are metadata.
+  const out: OrderedNode[] = [];
+  for (const child of flowChildren) {
+    if (child.steps !== undefined) {
+      out.push(...((child.steps as OrderedNode[] | undefined) ?? []));
+    } else if (child.assertions !== undefined) {
+      out.push(child);
+    } else if (child.assert !== undefined) {
+      // Bare <assert> — wrap as a one-assertion block so it reuses the
+      // <assertions> mapping (and isn't mistaken for a custom step tag).
+      out.push({ assertions: [child] });
+    }
+  }
+  return out;
 }
 
 // ── Reusable step files ────────────────────────────────────────────────────
@@ -1342,7 +1360,17 @@ export function parseFlow(raw: any): ParsedFlow {
     });
   }
 
-  const assertions = (rawSteps?.assertions?.assert || []).map((a: any) =>
+  // Flat parse can't interleave — but <assertions>/<assert> blocks written
+  // directly under <flow> still belong in flow.assertions (the ordered parse
+  // puts them in the step stream at their document position instead).
+  const flowLevelAsserts = (Array.isArray(raw?.assertions) ? raw.assertions : raw?.assertions ? [raw.assertions] : [])
+    .flatMap((b: any) => (Array.isArray(b?.assert) ? b.assert : b?.assert ? [b.assert] : []));
+  const flowLevelBareAsserts = Array.isArray(raw?.assert) ? raw.assert : raw?.assert ? [raw.assert] : [];
+  const assertions = [
+    ...(rawSteps?.assertions?.assert || []),
+    ...flowLevelAsserts,
+    ...flowLevelBareAsserts,
+  ].map((a: any) =>
     typeof a === "object" && a !== null
       ? parseAssertAttrs(a, a["#text"])
       : parseAssertAttrs({})
