@@ -1,0 +1,57 @@
+{
+  "name": "@axn-dev/know-nav-lsp-ts",
+  "version": "0.1.0",
+  "description": "axn-dev code navigator: TypeScript/JavaScript via typescript-language-server (LSP)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "axn-dev": {
+    "codeNavigators": [
+      {
+        "name": "lsp-ts",
+        "extensions": [".ts", ".tsx", ".js", ".jsx"],
+        "queries": ["callers", "callees", "implementations", "references"],
+        "priority": -10
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rimraf dist",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "@axn-dev/nav-lsp-core": "workspace:*",
+    "typescript": "^5.7.0",
+    "typescript-language-server": "^4.3.3"
+  },
+  "peerDependencies": {
+    "@axn-dev/core": "*"
+  },
+  "devDependencies": {
+    "@axn-dev/core": "workspace:*"
+  },
+  "private": false,
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/astropiano/axn-dev.git",
+    "directory": "packages/know-nav-lsp-ts"
+  },
+  "homepage": "https://github.com/astropiano/axn-dev/tree/main/packages/know-nav-lsp-ts#readme",
+  "bugs": "https://github.com/astropiano/axn-dev/issues"
+}

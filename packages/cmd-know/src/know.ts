@@ -28,9 +28,54 @@ import type { IndexingTechnique, VectorConfig, SearchResult } from "./know-lib/t
 import type { KnowItem } from "./know-lib/types.js";
 
 const KNOW_SUBCOMMANDS = ["add", "index", "find", "add-deps", "deps"];
+
+/** Search engines for `find` (the indexing techniques). Everything else in
+ *  --engine names a --then answer engine: navigator names or "know". */
+const FIND_ENGINES = new Set(["bm25", "vector", "hybrid"]);
+
+export interface EngineSelection {
+  /** find side: per-query override of the corpus's indexing mode. */
+  indexing?: IndexingTechnique;
+  /** --then side: `,`-fan-out groups in `>` order — navigator names/prefixes. */
+  navGroups?: string[][];
+  /** --then side: "know" was listed — answer from index-recorded uses too/only. */
+  includeKnow?: boolean;
+}
+
+/**
+ * Parse --engine values: `a,b` fans out (merged hits), `a>b` tries in order.
+ * Search-engine tokens (bm25/vector/hybrid) and navigator tokens can't mix in
+ * one group — they serve different stages.
+ */
+export function parseEngines(raw: string[]): EngineSelection {
+  const sel: EngineSelection = {};
+  for (const value of raw) {
+    const groups = value.split(">").map((g) => g.split(",").map((t) => t.trim()).filter(Boolean));
+    const flat = groups.flat();
+    if (flat.length === 0) continue;
+    if (flat.some((t) => FIND_ENGINES.has(t))) {
+      if (flat.some((t) => !FIND_ENGINES.has(t))) {
+        throw new Error("--engine: can't mix search engines (bm25|vector) and navigators in one spec");
+      }
+      if (groups.length > 1) {
+        throw new Error("--engine: search engines can't be ordered with '>' — combine them with ','");
+      }
+      const set = new Set(flat);
+      sel.indexing = set.has("hybrid") || (set.has("bm25") && set.has("vector")) ? "hybrid" : set.has("vector") ? "vector" : "bm25";
+      continue;
+    }
+    for (const g of groups) {
+      const navs = g.filter((t) => t !== "know");
+      if (g.includes("know")) sel.includeKnow = true;
+      if (navs.length > 0) (sel.navGroups ??= []).push(navs);
+    }
+  }
+  return sel;
+}
+
 const KNOW_FLAGS = [
   "--scope", "-s", "--corpus", "-c", "--indexing", "-i",
-  "--show-toplevel", "-n", "-q", "-C", "--include-tests", "--then", "--to", "--reverse", "--depth", "--path-to", "--help", "-h",
+  "--show-toplevel", "-n", "-q", "-C", "--include-tests", "--then", "--to", "--engine", "--reverse", "--depth", "--path-to", "--help", "-h",
 ];
 
 export class KnowCommand implements Command {
@@ -74,6 +119,13 @@ Options:
                                  impact: everything that reaches it, transitively.
   --to <name>                    For --then path: the symbol the call chain
                                  should lead to, by exact name (Type.member)
+  --engine <spec>                Pick the engine(s) doing the work.
+                                 Find side: bm25, vector, bm25,vector (= ad-hoc
+                                 hybrid for this query). --then side: navigator
+                                 names (ripwire, lsp, lsp-ts, …) or "know" for
+                                 index-recorded answers. ',' asks several and
+                                 merges hits tagged by engine; '>' tries in
+                                 order (--engine lsp>ripwire).
   --reverse                      What depends on the artifact instead (deps only)
   --depth <n>                    Stop after n hops (deps only; default: all)
   --path-to <artifact>           Why the artifact depends on another: the
@@ -90,6 +142,8 @@ Examples:
   axn-dev know find "auth" -c axn-dev-cli -c my-server
   axn-dev know find "apply module update deltas" --then callers
   axn-dev know find installOrUpdateModule --then path --to applyDeltas
+  axn-dev know find installOrUpdateModule --then callers --engine ripwire,lsp
+  axn-dev know find "deploy devices" --engine bm25,vector
   axn-dev know add-deps ~/git/dx-core
   axn-dev know deps magnolia-core --reverse --depth 1
   axn-dev know deps magnolia-dx-core-webapp --path-to jackrabbit-core
@@ -310,6 +364,7 @@ Examples:
     let includeTests = false;
     let then: NavigationQuery | null = null;
     let to: string | null = null;
+    const engineArgs: string[] = [];
 
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
@@ -327,6 +382,8 @@ Examples:
         then = q as NavigationQuery;
       } else if (a === "--to") {
         to = args[++i];
+      } else if (a === "--engine") {
+        engineArgs.push(args[++i]);
       } else if (a === "-n") {
         topN = parseInt(args[++i], 10);
         if (isNaN(topN) || topN < 1) throw new Error("-n must be a positive integer");
@@ -339,6 +396,10 @@ Examples:
 
     if (!query) throw new Error('Usage: axn-dev know find "<query>" [options]');
     if (then === "path" && !to) throw new Error("--then path needs --to <name>: the symbol the path should lead to");
+    const engines = parseEngines(engineArgs);
+    if ((engines.navGroups?.length || engines.includeKnow) && !then) {
+      throw new Error("--engine <navigator|know> needs --then <query>");
+    }
 
     const targets = corpusNames.length > 0
       ? corpusNames
@@ -362,11 +423,13 @@ Examples:
       }
 
       const idxPath = indexPath(axnRoot, corpus);
+      // --engine overrides the corpus's indexing mode for this query only.
+      const effective = engines.indexing ? { ...config, indexing: engines.indexing } : config;
 
-      const store = config.indexing === "bm25" ? null : VectorStore.load(vectorsBase(axnRoot, corpus));
+      const store = effective.indexing === "bm25" ? null : VectorStore.load(vectorsBase(axnRoot, corpus));
       const missing = [
-        config.indexing !== "vector" && !existsSync(idxPath) ? "BM25 index" : null,
-        config.indexing !== "bm25" && !store ? "vectors" : null,
+        effective.indexing !== "vector" && !existsSync(idxPath) ? "BM25 index" : null,
+        effective.indexing !== "bm25" && !store ? "vectors" : null,
       ].filter(Boolean);
       if (missing.length > 0) {
         console.warn(`No ${missing.join(" or ")} for corpus '${corpus}' (${scope}); run 'axn-dev know index'. Skipping.`);
@@ -376,7 +439,7 @@ Examples:
 
       const items = loadAllItems(axnRoot, corpus);
       itemsByCorpus.set(corpus, items);
-      for (const list of await searchLists(idxPath, items, store, config, query, fetchN)) {
+      for (const list of await searchLists(idxPath, items, store, effective, query, fetchN)) {
         for (const r of list) r.corpus = corpus;
         lists.push(list);
       }
@@ -423,7 +486,7 @@ Examples:
       console.log("");
     }
     if (testHint) console.log(`\x1b[2m${testHint}\x1b[0m`);
-    if (then) await this.followTopHit(then, top.map((t) => t.result), includeTests, itemsByCorpus, to);
+    if (then) await this.followTopHit(then, top.map((t) => t.result), includeTests, itemsByCorpus, to, engines);
   }
 
   /**
@@ -436,6 +499,7 @@ Examples:
     includeTests: boolean,
     itemsByCorpus: Map<string, KnowItem[]>,
     to: string | null,
+    engines?: EngineSelection,
   ): Promise<void> {
     const hit = results.find((r) => codeLocationOf(r) !== null);
     const location = hit && codeLocationOf(hit);
@@ -460,14 +524,24 @@ Examples:
         console.log(`\x1b[2m'${to}' names ${matches.length} symbols; using ${matches[0].titlePath ?? matches[0].path} — qualify it (Type.member) to pick another.\x1b[0m`);
       }
     }
-    const navigated = await navigateCode(query, location, target ?? undefined);
+    // --engine given: only the listed sources answer. Without it: the best
+    // navigator plus know's own recorded hits, as before.
+    const explicit = !!engines && (!!engines.navGroups?.length || !!engines.includeKnow);
+    const navigated = !explicit || engines!.navGroups?.length
+      ? await navigateCode(query, location, target ?? undefined, engines?.navGroups)
+      : null;
     // For a type, know answers references itself from the uses it recorded at
     // index time — signatures and fields included, which a navigator may miss.
-    const own = query === "references" && !location.memberName && location.qualifiedName
-      ? typeReferences(itemsByCorpus.get(hit.corpus ?? "") ?? [], location.qualifiedName, location.path)
+    const ownAllowed = explicit ? !!engines!.includeKnow : true;
+    const own = ownAllowed && query === "references" && !location.memberName && location.qualifiedName
+      ? typeReferences(itemsByCorpus.get(hit.corpus ?? "") ?? [], location.qualifiedName, location.path).map((h) => ({ ...h, engine: "know" }))
       : [];
     if (!navigated && own.length === 0) {
-      console.log(`\n--then ${query}: no code navigator serves ${location.path}. Install one, e.g. 'axn-dev install --plugin @axn-dev/know-nav-ripwire'.`);
+      console.log(
+        explicit
+          ? `\n--then ${query}: no selected engine answered ${symbol}.`
+          : `\n--then ${query}: no code navigator serves ${location.path}. Install one, e.g. 'axn-dev install --plugin @axn-dev/know-nav-ripwire'.`,
+      );
       return;
     }
 
@@ -486,7 +560,8 @@ Examples:
     hits.forEach((h, i) => {
       const where = h.line ? `${h.path}:${h.line}` : h.path;
       const lead = query === "path" ? `${i === 0 ? "" : "-> "}` : "";
-      console.log(`  ${lead}${where}${h.symbol ? ` — ${h.symbol}` : ""}${h.kind ? `\x1b[2m (${h.kind})\x1b[0m` : ""}`);
+      const engine = h.engine ? ` [${h.engine}]` : "";
+      console.log(`  ${lead}${where}${h.symbol ? ` — ${h.symbol}` : ""}${h.kind ? `\x1b[2m (${h.kind})\x1b[0m` : ""}\x1b[2m${engine}\x1b[0m`);
     });
     const hidden = all.length - hits.length;
     if (hidden > 0) console.log(`\x1b[2m  ${hidden} hit(s) in test sources hidden; --include-tests shows them.\x1b[0m`);
