@@ -12,6 +12,11 @@ link:docs/plugins.adoc[Writing a Plugin].
 
 == Quick Start
 
+Prerequisite: pnpm 12 on PATH — via `corepack prepare` from the
+`packageManager` pin (needs *corepack >= 0.37*: older releases resolve
+pnpm 12's entrypoint to a non-existent `bin/pnpm.cjs`) or any direct pnpm
+install.
+
 [source,bash]
 ----
 cd axn-dev-cli

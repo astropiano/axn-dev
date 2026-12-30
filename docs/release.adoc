@@ -100,7 +100,8 @@ session-token 2FA on every package and is the flow npm is retiring — keep
 it only as a fallback.
 
 Requirements: pnpm >= 11.3 for `pnpm stage` (the `packageManager` pin
-provides it), Node >= 22.14. `npm whoami` checks auth; the 2-hour npm
+provides it — corepack >= 0.37 to resolve the pin), Node >= 22.14.
+`npm whoami` checks auth; the 2-hour npm
 session must be alive when staging and again when approving.
 
 == Version bumps
