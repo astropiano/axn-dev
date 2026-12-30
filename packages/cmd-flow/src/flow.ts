@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
-import { StartCommand } from "@axn-dev/core";
+import { StartCommand, mergeEnv } from "@axn-dev/core";
 import { StopCommand } from "@axn-dev/core";
 import { CleanCommand } from "@axn-dev/core";
 import { ScenarioDiscoveryService, resolveDeviceEnv } from "@axn-dev/core";
@@ -526,7 +526,7 @@ Examples:
         runs: this.flowEngine(flow, baseUrlFlag).kind,
         adapterFor: (step) => this.adapterForStep(step),
         externalAdapter: (step) => this.externalAdapterFile(step, dirname(this._resolvedFilePath!)),
-        env: this.expandEnvVars({ ...(process.env as Record<string, string>), ...flow.env }),
+        env: this.expandEnvVars(mergeEnv(process.env as Record<string, string>, { env: flow.env, unset: flow.envUnset })),
         resolver: this.settingsResolver,
       }));
     }
@@ -975,7 +975,7 @@ Examples:
         const activeScenario = msgScenario;
         const assertCtx = {
           flowDir: dirname(this._resolvedFilePath!),
-          env: this.expandEnvVars({ ...(process.env as Record<string, string>), ...flow.env }),
+          env: this.expandEnvVars(mergeEnv(process.env as Record<string, string>, { env: flow.env, unset: flow.envUnset })),
           flowName: flow.name,
           metrics: (flowResult.metrics ??= []),
         };
@@ -1247,11 +1247,11 @@ Examples:
 
     this.settingsScopes = [flow.settings];
     try {
-      const env: Record<string, string> = this.expandEnvVars({
-        ...(process.env as Record<string, string>),
-        ...flow.env,
-        ...(deployUrl ? this.deploymentEnv(deployUrl) : {}),
-      });
+      const env: Record<string, string> = this.expandEnvVars(mergeEnv(
+        process.env as Record<string, string>,
+        { env: flow.env, unset: flow.envUnset },
+        { env: deployUrl ? this.deploymentEnv(deployUrl) : {} },
+      ));
       let allStdout = "";
       let lastExitCode = 0;
       const outerScope: ExecScope = { stopped: false, sink: flowResult.assertions, stdoutBase: 0 };
@@ -1606,23 +1606,27 @@ Examples:
         const deviceEnv = await this.buildDeviceEnv(infra);
         baseUrl = deviceEnv.BASE_URL;
         await this.waitForProbe(baseUrl, "GET", "ok", 120000);
-        env = this.expandEnvVars({ ...deviceEnv, ...flow.env });
+        env = this.expandEnvVars(mergeEnv(deviceEnv, { env: flow.env, unset: flow.envUnset }));
       } else if (deploymentUrl) {
         // Deployment target — no scenario lifecycle; BASE_URL is the
         // deployment's URL, declared <readiness> probes address it directly.
         baseUrl = deploymentUrl;
         console.log(`\x1b[32mTarget deployment: ${baseUrl}\x1b[0m`);
         await this.waitForDeploymentReadiness(scenario, baseUrl);
-        env = this.expandEnvVars({
-          ...(process.env as Record<string, string>),
-          ...flow.env,
-          ...this.deploymentEnv(baseUrl),
-        });
+        env = this.expandEnvVars(mergeEnv(
+          process.env as Record<string, string>,
+          { env: flow.env, unset: flow.envUnset },
+          { env: this.deploymentEnv(baseUrl) },
+        ));
       } else {
         const prepared = await this.prepareScenario(scenario, flow, startedScenarios, autoPort, portFlag);
         baseUrl = prepared.baseUrl;
         await this.waitForReadiness(scenario, prepared.scenarioPath, prepared.env, prepared.endpoints);
-        env = this.expandEnvVars({ ...prepared.env, ...flow.env, BASE_URL: baseUrl });
+        env = this.expandEnvVars(mergeEnv(
+          prepared.env,
+          { env: flow.env, unset: flow.envUnset },
+          { env: { BASE_URL: baseUrl } },
+        ));
       }
 
       const flowDir = dirname(this._resolvedFilePath!);
@@ -2171,10 +2175,10 @@ Examples:
   ): string | null {
     const raw = override ?? scenario.url ?? flow.baseUrl;
     if (!raw) return null;
-    return substituteEnvVars(raw, {
-      ...(process.env as Record<string, string>),
-      ...flow.env,
-    }).replace(/\/+$/, "");
+    return substituteEnvVars(raw, mergeEnv(
+      process.env as Record<string, string>,
+      { env: flow.env, unset: flow.envUnset },
+    )).replace(/\/+$/, "");
   }
 
   /** Resolve an explicit deployment URL for the scenario — --base-url wins
@@ -2521,7 +2525,7 @@ Examples:
     }
 
     let stepEnv =
-      env ?? this.expandEnvVars({ ...(process.env as Record<string, string>), ...flow.env });
+      env ?? this.expandEnvVars(mergeEnv(process.env as Record<string, string>, { env: flow.env, unset: flow.envUnset }));
     let baseUrl: string | undefined;
     // -i targets a device — deployment urls are never consulted, not even
     // for validation.
@@ -2529,17 +2533,17 @@ Examples:
 
     if (infra) {
       const deviceEnv = await this.buildDeviceEnv(infra);
-      stepEnv = this.expandEnvVars({ ...deviceEnv, ...flow.env });
+      stepEnv = this.expandEnvVars(mergeEnv(deviceEnv, { env: flow.env, unset: flow.envUnset }));
       baseUrl = deviceBaseUrl ?? deviceEnv.BASE_URL;
     } else if (deploymentUrl) {
       // Deployment target — no scenario lifecycle; BASE_URL is the
       // deployment's URL (url= attribute or --base-url).
       const target = deviceBaseUrl ?? deploymentUrl;
-      stepEnv = env ?? this.expandEnvVars({
-        ...(process.env as Record<string, string>),
-        ...flow.env,
-        ...this.deploymentEnv(target),
-      });
+      stepEnv = env ?? this.expandEnvVars(mergeEnv(
+        process.env as Record<string, string>,
+        { env: flow.env, unset: flow.envUnset },
+        { env: this.deploymentEnv(target) },
+      ));
       baseUrl = target;
     } else if (spec.wantsScenario) {
       // Engine-side lifecycle: start the scenario, probe readiness, hand the
@@ -2580,12 +2584,12 @@ Examples:
     const resolution = discovery.resolveScenario(scenario.name);
     const scenarioPath = resolution.scenario.path;
 
-    const env = {
-      ...process.env,
-      ...workspace.repoEnv,
-      ...resolution.scenario.env,
-      ...flow.env,
-    } as Record<string, string>;
+    const env = mergeEnv(
+      process.env as Record<string, string>,
+      { env: workspace.repoEnv },
+      { env: resolution.scenario.env, unset: resolution.scenario.envUnset },
+      { env: flow.env, unset: flow.envUnset },
+    );
 
     // Same rule as `axn-dev start`: with an explicit --port only the copy on that port counts as
     // running — another port's copy may be a different checkout or branch.
@@ -2604,6 +2608,7 @@ Examples:
         await this.quietly(() =>
           new StartCommand().execute(startArgs, {
             env: expandFlowEnv(flow.env),
+            envUnset: flow.envUnset,
             quiet: this.quietMode,
             onOutput: this.quietMode ? (c) => { startLog += c; } : undefined,
           }));

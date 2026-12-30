@@ -122,6 +122,7 @@ Examples:
       reposRoot: scenario.path,
       repoEnv: workspace.repoEnv,
       env: scenario.env,
+      unset: scenario.envUnset,
       projectName: projectName ?? undefined,
       silent: options?.quiet === true,
       onOutput: options?.onOutput,

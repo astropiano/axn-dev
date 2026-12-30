@@ -184,6 +184,7 @@ Examples:
       args: composeArgs,
       repoEnv: workspace.repoEnv,
       env: stopEnv,
+      unset: scenario.envUnset,
       projectName: projectName ?? undefined,
       silent: options?.quiet === true,
       onOutput: options?.onOutput,

@@ -1,5 +1,7 @@
 export interface CommandExecuteOptions {
   env?: Record<string, string>;
+  /** Env vars removed from the scenario's inherited env (flow `<var unset/>`). */
+  envUnset?: string[];
   /** Quiet mode — suppress routine progress output (CI). Errors still print. */
   quiet?: boolean;
   /** Collect subprocess output (e.g. compose logs) — e.g. to replay on failure. */

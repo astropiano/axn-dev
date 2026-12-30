@@ -92,6 +92,18 @@ describe("scenario roots layout", () => {
     expect(scenarios.find((s) => s.name === "override")?.env?.SCENARIO_VARIANT).toBe("custom");
   });
 
+  it("parses `X: ~`/bare `X:` in axn-dev.yaml env: into envUnset", () => {
+    const root = repoWithVariants("scenarios:\n  roots: gen_*/*\n", {
+      "gen_a/v1/scenarios/mock": {
+        "compose.yaml": COMPOSE,
+        "axn-dev.yaml": "env:\n  KEEP: a\n  DROP: ~\n  BARE:\n",
+      },
+    });
+    const s = discoverScenarios(ctxFor(root)).find((s) => s.name === "mock")!;
+    expect(s.env).toEqual({ SCENARIO_VARIANT: "v1", KEEP: "a" });
+    expect(s.envUnset).toEqual(["DROP", "BARE"]);
+  });
+
   it("variant/name addressing still works via scenarioMatches", () => {
     const root = repoWithVariants("scenarios:\n  roots: gen_*/*\n", VARIANT_LAYOUT);
     const scenarios = discoverScenarios(ctxFor(root));

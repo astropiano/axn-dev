@@ -168,6 +168,10 @@ export interface ParsedFlow {
   baseUrl?: string;
   models: ParsedModel[];
   env: Record<string, string>;
+  /** Vars removed from the inherited env — `<var name="X" unset/>`, or a
+   * `~`/null value in .feature frontmatter env / Examples rows. Applied
+   * after env at every merge into the flow's runtime env. */
+  envUnset?: string[];
   toolMode?: string;
   useDocker?: boolean;
   userMessage: string;
@@ -391,6 +395,8 @@ const xmlParser = new XMLParser({
   textNodeName: "#text",
   parseTagValue: true,
   trimValues: true,
+  // Bare attributes (<var unset/>) — without this they are dropped silently.
+  allowBooleanAttributes: true,
   isArray: (name) => flowXmlArrays.has(name),
 });
 
@@ -1219,11 +1225,27 @@ export function parseFlow(raw: any): ParsedFlow {
   const rawEnv = raw.setup?.env?.var ?? raw.env?.var;
   const envArray = rawEnv ? (Array.isArray(rawEnv) ? rawEnv : [rawEnv]) : [];
   const env: Record<string, string> = {};
+  const envUnset: string[] = [];
   for (const v of envArray) {
-    if (!v.name) {
+    if (!v.name || v.name === true) {
       throw new Error(`<flow name="${name}">: <var> requires a 'name' attribute`);
     }
-    env[v.name] = v.value ?? "";
+    // <var name="X" unset/> removes X from the inherited env entirely —
+    // ${X:-default} elsewhere resolves to its default. Last <var> wins when
+    // the same name is declared twice.
+    const unset = v.unset !== undefined && v.unset !== "false" && v.unset !== "0";
+    if (unset) {
+      if (v.value !== undefined) {
+        throw new Error(`<flow name="${name}">: <var name="${v.name}"> cannot combine 'value' and 'unset'`);
+      }
+      delete env[v.name];
+      if (!envUnset.includes(v.name)) envUnset.push(v.name);
+    } else {
+      // Bare `value` parses as boolean true (allowBooleanAttributes) — same as absent.
+      env[v.name] = v.value === undefined || v.value === true ? "" : String(v.value);
+      const i = envUnset.indexOf(v.name);
+      if (i >= 0) envUnset.splice(i, 1);
+    }
   }
 
   const rawSteps = raw.steps;
@@ -1386,6 +1408,7 @@ export function parseFlow(raw: any): ParsedFlow {
     baseUrl: raw["base-url"] ?? raw.baseUrl,
     models,
     env,
+    envUnset: envUnset.length ? envUnset : undefined,
     toolMode,
     useDocker,
     userMessage,

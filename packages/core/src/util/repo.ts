@@ -53,6 +53,9 @@ export interface ScenarioInfo {
   description?: string;
   /** Default env vars from axn-dev.yaml */
   env?: Record<string, string>;
+  /** Env vars removed from the inherited environment (`env: {X: ~}` in
+   * axn-dev.yaml) — applied at every merge into the scenario's runtime env. */
+  envUnset?: string[];
   /** UI-visible services for axn-dev serve tabs (name → port expression) */
   frontendServices?: Record<string, string>;
   /** Backend-only services (not shown as tabs) (name → port expression) */
@@ -310,6 +313,7 @@ function buildScenarioInfo(
     // SCENARIO_VARIANT is injected so compose files / axn-dev.yaml URLs /
     // dev-server env can reference the variant; an explicit env: entry wins.
     env: variant ? { SCENARIO_VARIANT: variant, ...config.env } : config.env,
+    envUnset: config.envUnset,
     frontendServices: config.frontendServices,
     backendServices: config.backendServices,
     proxies: config.proxies,
