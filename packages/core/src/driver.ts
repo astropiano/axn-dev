@@ -25,6 +25,8 @@ import type { ScenarioInfo } from "./util/repo.js";
 export interface DriverStartOptions {
   foreground?: boolean;
   env?: Record<string, string>;
+  /** Caller-layer deletions — applied after scenario env (flow `<var unset/>`). */
+  envUnset?: string[];
 }
 
 export interface DriverPortEnvOptions {

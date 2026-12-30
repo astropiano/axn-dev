@@ -13,6 +13,7 @@ export * from "./commands/git.js";
 
 // Shared utilities
 export * from "./util/config.js";
+export * from "./util/env.js";
 export * from "./util/repo.js";
 export * from "./util/scenario-discovery.js";
 export * from "./util/compose.js";

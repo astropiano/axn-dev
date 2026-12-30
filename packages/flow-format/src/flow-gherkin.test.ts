@@ -335,6 +335,53 @@ describe("blocks", () => {
   });
 });
 
+describe("env — unset", () => {
+  it("frontmatter `X: ~` records envUnset, `X: null` too", () => {
+    const [f] = loadFlowsFromFile(
+      featureFile(`Feature: x
+  Scenario: s
+    When the user says "hi"
+    Then the output contains "ok"
+`, `env:\n  KEEP: yes\n  DROP: ~\n  ALSO_DROP: null\n`)
+    );
+    expect(f.env).toEqual({ KEEP: "yes" });
+    expect(f.envUnset).toEqual(["DROP", "ALSO_DROP"]);
+  });
+
+  it("a `~` Examples cell unsets for that row only", () => {
+    const flows = loadFlowsFromFile(
+      featureFile(`Feature: x
+  Scenario Outline: greet <user>
+    When the user says "hi <user>"
+    Then the output contains "ok"
+    Examples:
+      | user | mode |
+      | mom  | ~    |
+      | dad  | fast |
+`)
+    );
+    expect(flows[0].env).toEqual({ user: "mom" });
+    expect(flows[0].envUnset).toEqual(["mode"]);
+    expect(flows[1].env).toEqual({ user: "dad", mode: "fast" });
+    expect(flows[1].envUnset).toBeUndefined();
+  });
+
+  it("a row value re-sets a var the frontmatter unset", () => {
+    const flows = loadFlowsFromFile(
+      featureFile(`Feature: x
+  Scenario Outline: s
+    When the user says "hi"
+    Then the output contains "ok"
+    Examples:
+      | mode |
+      | dev  |
+`, `env:\n  mode: ~\n`)
+    );
+    expect(flows[0].env).toEqual({ mode: "dev" });
+    expect(flows[0].envUnset).toBeUndefined();
+  });
+});
+
 describe("scenario outlines", () => {
   it("expands Examples rows into flows with env + substitution", () => {
     const flows = loadFlowsFromFile(

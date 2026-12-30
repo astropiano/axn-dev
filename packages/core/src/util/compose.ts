@@ -5,6 +5,7 @@ import { load as loadYaml } from "js-yaml";
 import { basename, join } from "node:path";
 import { getCanonicalRepoName, getWorktreeInfo, getWorktreeInfoAsync } from "./worktree.js";
 import { registeredRepoName } from "./repo.js";
+import { mergeEnv } from "./env.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -203,8 +204,14 @@ export interface ComposeRunOptions {
   args: string[];
   /** Per-repo env vars from workspace config (e.g. MY_SERVER_ROOT) */
   repoEnv?: Record<string, string>;
+  /** Vars removed from the inherited env (process + repoEnv) before `env`
+   * applies — axn-dev.yaml `env: {X: ~}`. */
+  unset?: readonly string[];
   /** Extra environment variables from scenario axn-dev.yaml */
   env?: Record<string, string>;
+  /** Vars removed after `env` applies — the outermost caller's deletions
+   * (e.g. a flow's `<var name="X" unset/>` starting this scenario). */
+  overrideUnset?: readonly string[];
   /** Pipe child output without forwarding it to our stdout/stderr — quiet
    * mode. Implies capture; combine with onOutput to collect silently. */
   silent?: boolean;
@@ -355,11 +362,13 @@ export async function runCompose(options: ComposeRunOptions): Promise<number> {
 
   composeArgs.push(...args);
 
-  const childEnv: Record<string, string> = {
-    ...process.env as Record<string, string>,
-    ...options.repoEnv,
-    ...extraEnv,
-  };
+  const childEnv = mergeEnv(
+    process.env as Record<string, string>,
+    { env: options.repoEnv },
+    { unset: options.unset },
+    { env: extraEnv },
+    { unset: options.overrideUnset },
+  );
 
   const projectName = options.projectName ?? (await getComposeProjectNameAsync(scenarioPath, childEnv));
   if (projectName) {
