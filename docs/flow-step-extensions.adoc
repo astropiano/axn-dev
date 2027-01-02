@@ -549,7 +549,15 @@ the drawn cursor under a crop-zoom.
 . *PR B, core:* `ctx.recording.startedAt`/`mark`/`boxOf`, `<video size>`,
   `<zoom>`/`<cut>`/`<speed>`, `<video>.edit.json`, the optional ffmpeg render.
 . *axn-dev-demo:* `mark` and `boxOf` in `demo-base`, traces in `videoStop`.
-. *axn-dev-recast:* the `recast-*` elements and `axn-dev recast`.
+. *axn-dev-recast:* the `recast-*` elements and `axn-dev recast`. +
+  _Shipped as `@axn-dev/adapter-recast`: `<recast-narrate>`,
+  `<recast-wait-for-narration>`, `<recast-highlight>` (explicit `box=`),
+  `<recast-show-url>`, `<recast-settings>` with the documented resolution
+  chain, the routing TTS provider, the `<video>.recast.json` sidecar standing
+  in for the edit list until PR B lands, `render=after-flow` at
+  `recordingStop`, and `axn-dev recast` over evidence dirs, zips and
+  report files. `boxOf`-resolved `target=` highlights and edit-list
+  zoom/cut/speed wait on PR B._
 . *Later, core:* step extensions under `runner="pw"` (loaded in `pw-spec.ts`).
 
 === Tests that must fail without their change

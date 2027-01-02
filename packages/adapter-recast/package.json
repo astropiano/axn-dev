@@ -1,0 +1,60 @@
+{
+  "name": "@axn-dev/adapter-recast",
+  "version": "0.1.0",
+  "description": "axn-dev step extension + command: narrated demo videos from <video> evidence via playwright-recast",
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "axn-dev": {
+    "stepExtensions": [
+      {
+        "name": "recast",
+        "prefix": "recast"
+      }
+    ],
+    "commands": [
+      {
+        "name": "recast",
+        "description": "Render narrated demo videos from <video> evidence (playwright-recast)",
+        "flags": ["--video", "--out", "--set", "--quiet", "--help"]
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepublishOnly": "pnpm build"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "playwright-recast": "^0.24.1"
+  },
+  "peerDependencies": {
+    "@axn-dev/core": "*"
+  },
+  "devDependencies": {
+    "@axn-dev/core": "workspace:*"
+  },
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/astropiano/axn-dev.git",
+    "directory": "packages/adapter-recast"
+  },
+  "homepage": "https://github.com/astropiano/axn-dev/tree/main/packages/adapter-recast#readme",
+  "bugs": "https://github.com/astropiano/axn-dev/issues"
+}
