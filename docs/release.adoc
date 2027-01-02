@@ -28,7 +28,7 @@ git checkout develop && git pull
 # 1. Compute the version GitVersion would assign.
 #    Release version = the MajorMinorPatch part of the pre-release.
 node scripts/version-next.mjs            # e.g. 0.2.0-beta.3 → tag 0.2.0
-gitversion /showvariable MajorMinorPatch  # or ask GitVersion directly → 0.2.0
+gitversion | jq -r .MajorMinorPatch       # or ask GitVersion directly → 0.2.0
 
 # 2. Sync all public package.jsons to the release version
 pnpm version:sync 0.2.0
@@ -46,7 +46,7 @@ git add -A && git commit -m "release: v0.2.0"
 git tag v0.2.0 && git push --tags && git push
 
 # 6. Verify both sides agree
-gitversion /showvariable MajorMinorPatch   # → 0.2.0 on BOTH repos
+gitversion | jq -r .MajorMinorPatch        # → 0.2.0 on BOTH repos
 
 # 7. Stage on npm (from the public checkout — see below)
 pnpm publish:stage
@@ -119,14 +119,11 @@ default (`GitVersion.yml`), matching the internal versioning conventions.
 
 [source,bash]
 ----
-dotnet tool install -g GitVersion.Tool --version 6.4.0   # → `dotnet-gitversion`; or: brew install gitversion
+brew install gitversion                  # or: dotnet tool install -g GitVersion.Tool
 ----
 
-`version-next.mjs` tries `gitversion` then `dotnet-gitversion`.
-
-NOTE: pin GitVersion 6.x — 7.x reads `GitVersion.yml` as a v7 config and
-rejects it (`GITVERSION_CONFIGURATION_VERSION=v6` does not rescue the v6
-`next-version` either). GitVersion 6.x requires `next-version` to include
-the tag prefix
-(`next-version: 'v0.1.0'`, not `'0.1.0'`) — a bare version string fails with
-"Failed to parse ... into a Semantic Version".
+Requires *GitVersion >= 7*: the config uses the v7 layout (bump rules under
+`calculation:`). `version-next.mjs` tries `gitversion` then
+`dotnet-gitversion` and reads `FullSemVer` from the JSON a bare run prints
+(`/showvariable` was removed in v7). `next-version` is a bare SemVer —
+`next-version: '0.1.0'`, no tag prefix.
