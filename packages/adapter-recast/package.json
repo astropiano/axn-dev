@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/adapter-recast",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "axn-dev step extension + command: narrated demo videos from <video> evidence via playwright-recast",
   "type": "module",
   "exports": {

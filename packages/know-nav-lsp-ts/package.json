@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/know-nav-lsp-ts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "axn-dev code navigator: TypeScript/JavaScript via typescript-language-server (LSP)",
   "type": "module",
   "exports": {

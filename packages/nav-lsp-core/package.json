@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/nav-lsp-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "axn-dev code navigation over LSP — shared stdio client and navigator factory for know-nav-lsp-* plugins",
   "type": "module",
   "exports": {
