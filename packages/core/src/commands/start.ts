@@ -14,6 +14,7 @@ import {
   resolveEndpoints,
 } from "../util/ports.js";
 import { applyRepoRootOverrides } from "../util/config.js";
+import { mergeEnv } from "../util/env.js";
 import { resolveWorkbaseRoots } from "../util/worktree.js";
 import { scenarioCompleter } from "../completion-helpers.js";
 import { execSync } from "node:child_process";
@@ -212,6 +213,7 @@ Examples:
 
     const scenario = resolution.scenario;
     const overrideEnv = options?.env ?? {};
+    const overrideUnset = options?.envUnset;
 
     // Non-compose scenario types delegate to their registered driver.
     const scenarioType = scenario.type ?? "compose";
@@ -229,21 +231,25 @@ Examples:
       const { env: portEnv } = driver.resolvePortEnv
         ? await driver.resolvePortEnv(
             scenario,
-            { ...process.env as Record<string, string>, ...(scenario.env ?? {}), ...overrideEnv },
+            mergeEnv(
+              process.env as Record<string, string>,
+              { env: scenario.env, unset: scenario.envUnset },
+              { env: overrideEnv, unset: overrideUnset },
+            ),
             { autoPort: autoPortEnabled, autoPortRange, primaryPort: portFlag, stickyEnv },
           )
         : { env: {} };
-      await driver.start(scenario, { foreground, env: portEnv });
+      await driver.start(scenario, { foreground, env: portEnv, envUnset: overrideUnset });
       // Auxiliary dev servers declared in axn-dev.yaml — reused if already
       // up, spawned + logged otherwise.
-      await startDevServers(scenario, {
-        ...(driver.fileEnv?.(scenario.path) ?? {}),
-        ...process.env as Record<string, string>,
-        ...(scenario.env ?? {}),
-        ...portEnv,
-        ...(driver.urlEnv?.(scenario) ?? {}),
-        ...devServerUrlEnv(scenario.devServers ?? []),
-      }, axnConfig);
+      await startDevServers(scenario, mergeEnv(
+        driver.fileEnv?.(scenario.path) ?? {},
+        { env: process.env as Record<string, string> },
+        { env: scenario.env, unset: scenario.envUnset },
+        { env: portEnv },
+        { env: driver.urlEnv?.(scenario) },
+        { env: devServerUrlEnv(scenario.devServers ?? []), unset: overrideUnset },
+      ), axnConfig);
       return;
     }
 
@@ -276,6 +282,8 @@ Examples:
           ...(scenario.env ?? {}),
           ...(runningPort !== null ? { SCENARIO_PORT: String(runningPort) } : {}),
         },
+        unset: scenario.envUnset,
+        overrideUnset,
         silent: options?.quiet === true,
         onOutput: options?.onOutput,
       });
@@ -286,12 +294,12 @@ Examples:
     }
 
     // Build compose environment
-    const composeEnv: Record<string, string> = {
-      ...process.env as Record<string, string>,
-      ...workspace.repoEnv,
-      ...scenario.env,
-      ...overrideEnv,
-    };
+    const composeEnv = mergeEnv(
+      process.env as Record<string, string>,
+      { env: workspace.repoEnv },
+      { env: scenario.env, unset: scenario.envUnset },
+      { env: overrideEnv, unset: overrideUnset },
+    );
 
     // Determine single-port scenario settings and validate --port usage
     const singlePort = getSinglePortInfo(scenario.path, composeEnv);
@@ -349,6 +357,8 @@ Examples:
         args: ["down"],
         repoEnv: workspace.repoEnv,
         env: downEnv,
+        unset: scenario.envUnset,
+        overrideUnset,
         silent: options?.quiet === true,
         onOutput: options?.onOutput,
       });
@@ -399,6 +409,8 @@ Examples:
         args: ["build", "--no-cache"],
         repoEnv: workspace.repoEnv,
         env: startEnv,
+        unset: scenario.envUnset,
+        overrideUnset,
         silent: options?.quiet === true,
         onOutput: options?.onOutput,
       });
@@ -414,6 +426,8 @@ Examples:
       args: composeArgs,
       repoEnv: workspace.repoEnv,
       env: startEnv,
+      unset: scenario.envUnset,
+      overrideUnset,
       silent: options?.quiet === true,
       onOutput: options?.onOutput,
     });

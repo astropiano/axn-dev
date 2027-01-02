@@ -3,6 +3,7 @@ import { ScenarioDiscoveryService } from "../util/scenario-discovery.js";
 import { getComposeProjectName, runCompose, getComposeCommand } from "../util/compose.js";
 import { getRunningComposeProjects, getRunningScenarioPort, getSinglePortInfo, isScenarioRunning } from "../util/ports.js";
 import { applyRepoRootOverrides } from "../util/config.js";
+import { mergeEnv } from "../util/env.js";
 import { resolveWorkbaseRoots } from "../util/worktree.js";
 import { scenarioCompleter } from "../completion-helpers.js";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
@@ -173,12 +174,13 @@ Examples:
       reposRoot: scenario.path,
       repoEnv: workspace.repoEnv,
       env: patchEnv,
+      unset: scenario.envUnset,
       projectName: projectName ?? undefined,
     };
 
     // Auto-detect stale services when none specified
     if (services.length === 0) {
-      const detected = detectStaleServices(scenario.path, scenario.composePath ?? "", workspace.repoEnv, scenario.env ?? {});
+      const detected = detectStaleServices(scenario.path, scenario.composePath ?? "", workspace.repoEnv, scenario.env ?? {}, scenario.envUnset);
       if (detected.length === 0) {
         console.log("\x1b[32m✓ All services are up to date.\x1b[0m");
         return;
@@ -228,12 +230,12 @@ const IGNORE_EXTENSIONS = new Set([".log", ".lock", ".map", ".d.ts"]);
  * Uses `docker compose ps -q <service>` to find the container id, then `docker inspect`.
  * Returns 0 if the container is not found.
  */
-function containerCreatedAt(scenarioPath: string, serviceName: string, env: Record<string, string>): number {
+function containerCreatedAt(scenarioPath: string, serviceName: string, env: Record<string, string>, unset?: string[]): number {
   try {
     const cmd = getComposeCommand();
     const id = execSync(
       [cmd.binary, ...cmd.prefixArgs, "ps", "-q", serviceName].join(" "),
-      { cwd: scenarioPath, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] }
+      { cwd: scenarioPath, env: mergeEnv(process.env as Record<string, string>, { env }, { unset }), stdio: ["pipe", "pipe", "pipe"] }
     ).toString().trim().split("\n")[0];
     if (!id) return 0;
     const created = execSync(
@@ -270,14 +272,15 @@ function detectStaleServices(
   scenarioPath: string,
   composePath: string,
   repoEnv: Record<string, string>,
-  env: Record<string, string>
+  env: Record<string, string>,
+  unset?: string[]
 ): string[] {
   const allEnv = { ...repoEnv, ...env };
   const buildContexts = parseBuildContextsSync(composePath, scenarioPath, repoEnv, env);
   const stale: string[] = [];
 
   for (const [service, contexts] of buildContexts) {
-    const createdAt = containerCreatedAt(scenarioPath, service, allEnv);
+    const createdAt = containerCreatedAt(scenarioPath, service, allEnv, unset);
     let label = service;
 
     if (createdAt === 0) {

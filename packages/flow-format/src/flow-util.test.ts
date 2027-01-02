@@ -15,6 +15,59 @@ function writeFlow(name: string, xml: string): string {
   return file;
 }
 
+describe("<env> vars — unset", () => {
+  const steps = `<steps><step src="a.ts"/></steps>`;
+
+  it("<var unset/> records the name in envUnset, not env", () => {
+    const file = writeFlow(
+      "unset.xml",
+      `<flows><flow name="f"><env>
+        <var name="KEEP" value="1"/>
+        <var name="DROP" unset/>
+      </env>${steps}</flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.env).toEqual({ KEEP: "1" });
+    expect(flow.envUnset).toEqual(["DROP"]);
+  });
+
+  it("unset=\"true\" and unset=\"false\" behave", () => {
+    const file = writeFlow(
+      "unset-attr.xml",
+      `<flows><flow name="f"><env>
+        <var name="A" unset="true"/>
+        <var name="B" unset="false" value="2"/>
+      </env>${steps}</flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.env).toEqual({ B: "2" });
+    expect(flow.envUnset).toEqual(["A"]);
+  });
+
+  it("rejects <var> combining value and unset", () => {
+    const file = writeFlow(
+      "unset-both.xml",
+      `<flows><flow name="f"><env><var name="X" value="1" unset/></env>${steps}</flow></flows>`
+    );
+    expect(() => loadFlowsFromFile(file)).toThrow(/cannot combine 'value' and 'unset'/);
+  });
+
+  it("last <var> wins when a name is declared twice", () => {
+    const file = writeFlow(
+      "unset-twice.xml",
+      `<flows><flow name="f"><env>
+        <var name="A" unset/>
+        <var name="A" value="back"/>
+        <var name="B" value="x"/>
+        <var name="B" unset/>
+      </env>${steps}</flow></flows>`
+    );
+    const [flow] = loadFlowsFromFile(file);
+    expect(flow.env).toEqual({ A: "back" });
+    expect(flow.envUnset).toEqual(["B"]);
+  });
+});
+
 describe("loadFlowsFromFile — evidence steps", () => {
   it("parses <picture> with name, selector and fullPage", () => {
     const file = writeFlow(

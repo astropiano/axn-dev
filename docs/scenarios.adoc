@@ -108,6 +108,10 @@ env:
   KC_HOSTNAME_PORT: "${SCENARIO_PORT:-8091}"
 ----
 
+An `env:` entry with a null value (`NAME: ~`, `NAME: null`, or bare `NAME:`)
+unsets the variable instead of setting it — see
+link:env-vars.adoc[Environment Variables → Unsetting variables].
+
 Caddy's `Host` matcher strips the port from the `Host` header, so a
 Caddyfile route such as `Host devtools.localhost` works for
 `http://devtools.localhost:8091`.

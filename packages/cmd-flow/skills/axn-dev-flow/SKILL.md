@@ -49,6 +49,7 @@ description: Run XML- or Gherkin (.feature)-defined flow tests against scenarios
       </models>
       <env>
         <var name="MY_VAR" value="value"/>
+        <var name="INHERITED_JUNK" unset/>  <!-- removed from the env entirely -->
       </env>
     </setup>
     <steps>
@@ -78,6 +79,7 @@ scenarios:
     adapter: http
 env:
   MY_VAR: value
+  INHERITED_JUNK: ~   # unset — removed from the env entirely
 models:
   - { provider: ollama, name: llama3.1:latest }
 ---
@@ -105,8 +107,8 @@ Feature: example - how late is it
   80%:` / `* stopwatch "id":` — children are the deeper-indented lines.
 - A `Then` indented deeper than a step binds to that step (nested assert).
 - `Background:` steps prepend to every scenario; `@tags` → flow tags;
-  `Scenario Outline` + `Examples` fan out into flows (row merges into env,
-  `<col>` substitutes).
+  `Scenario Outline` + `Examples` fan out into flows (row merges into env —
+  a `~` cell unsets that var for the row, `<col>` substitutes).
 - Frontmatter is file-level: all scenarios share config — divergent flows
   go in separate files. Step files stay `.xml`.
 
@@ -126,7 +128,7 @@ Feature: example - how late is it
 
 `<readiness path="..." port="..." expected="..."/>`:: Optional child of `<scenario>`: poll an HTTP endpoint on the scenario's published port until it responds with the expected body substring (default: the service's published port).
 
-`<setup>`:: Optional `<models>`, `<env>` (`<var name="..." value="..."/>`), plus adapter-specific children.
+`<setup>`:: Optional `<models>`, `<env>` (`<var name="..." value="..."/>`, or `<var name="..." unset/>` to remove an inherited var — `${X:-default}` then resolves to its default), plus adapter-specific children.
 
 `<steps>`:: `<usermessage>` (served by any adapter claiming that tag), one or more `<step>`/`<script>` elements (tsAdapter or `adapter="..."`), custom plugin tags, plus `<assertions>`.
 

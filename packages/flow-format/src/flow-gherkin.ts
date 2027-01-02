@@ -848,8 +848,29 @@ export function loadFlowsFromFeatureFile(filePath: string): ParsedFlow[] {
     orchestrator: s?.orchestrator,
     readiness: parseReadiness(s?.readiness),
   }));
+  // Frontmatter env: `X: ~` / `X: null` unset X — removed from the merged
+  // env entirely rather than set to a literal.
   const fmEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(fm?.env ?? {})) fmEnv[k] = String(v);
+  const fmUnset: string[] = [];
+  for (const [k, v] of Object.entries(fm?.env ?? {})) {
+    if (v === null || v === undefined) fmUnset.push(k);
+    else fmEnv[k] = String(v);
+  }
+  // Per-flow env for one Examples row (or none): a `~` cell unsets, any
+  // other row value re-sets a var the frontmatter unset. Later wins.
+  const envOf = (row?: Record<string, string>): { env: Record<string, string>; envUnset?: string[] } => {
+    const env = { ...fmEnv };
+    const unset = fmUnset.filter((k) => !row || !(k in row) || row[k] === "~");
+    for (const [k, v] of Object.entries(row ?? {})) {
+      if (v === "~") {
+        delete env[k];
+        if (!unset.includes(k)) unset.push(k);
+      } else {
+        env[k] = v;
+      }
+    }
+    return { env, envUnset: unset.length ? unset : undefined };
+  };
   const fmSettings = frontmatterSettings(filePath, fm?.settings);
   const fmTags: string[] = fm?.tags
     ? (Array.isArray(fm.tags) ? fm.tags : [fm.tags]).map(String)
@@ -893,6 +914,7 @@ export function loadFlowsFromFeatureFile(filePath: string): ParsedFlow[] {
     for (const row of rows) {
       const steps = parsedAll(sc.lines);
       const rowSub = row ?? undefined;
+      const rowEnv = envOf(row ?? undefined);
       const bodySteps = rowSub ? steps.map((s) => substituteStep(s, rowSub)) : steps;
       const bg = rowSub ? bgSteps.map((s) => substituteStep(s, rowSub)) : bgSteps;
       const flow: ParsedFlow = {
@@ -908,7 +930,8 @@ export function loadFlowsFromFeatureFile(filePath: string): ParsedFlow[] {
           provider: String(m?.provider ?? ""),
           name: String(m?.name ?? ""),
         })),
-        env: row ? { ...fmEnv, ...row } : { ...fmEnv },
+        env: rowEnv.env,
+        envUnset: rowEnv.envUnset,
         toolMode: fm?.toolMode ?? fm?.["tool-mode"],
         useDocker: fm?.useDocker ?? fm?.["use-docker"],
         userMessage: "",

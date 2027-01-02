@@ -15,6 +15,9 @@ export interface ScenarioConfig {
   description?: string;
   /** Default environment variables passed to docker-compose */
   env?: Record<string, string>;
+  /** Env vars removed from the inherited environment — `env: {X: ~}` or
+   * `X: null` in axn-dev.yaml unsets X instead of setting it. */
+  envUnset?: string[];
   /**
    * UI-visible services shown as tabs in `axn-dev serve`.
    * Keys are friendly names; values are port expressions.
@@ -102,6 +105,22 @@ function toStringMap(v: unknown): Record<string, string> | undefined {
   );
 }
 
+/** Like toStringMap, but null values (`X: ~`, `X: null`, bare `X:`) mean
+ * "remove X from the inherited env" — returned in `unset`, omitted from `env`. */
+function toEnvMap(v: unknown): { env?: Record<string, string>; unset?: string[] } {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+  const env: Record<string, string> = {};
+  const unset: string[] = [];
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (val === null || val === undefined) unset.push(k);
+    else env[k] = String(val);
+  }
+  return {
+    env: Object.keys(env).length ? env : undefined,
+    unset: unset.length ? unset : undefined,
+  };
+}
+
 /**
  * Load axn-dev.yaml from a scenario folder, if it exists.
  */
@@ -131,10 +150,13 @@ export function loadScenarioConfig(scenarioPath: string): ScenarioConfig {
     ? parsed.tags.map((t: unknown) => String(t)).filter(Boolean)
     : undefined;
 
+  const envMap = toEnvMap(parsed.env);
+
   return {
     type: typeof parsed.type === "string" ? parsed.type : undefined,
     description: typeof parsed.description === "string" ? parsed.description : undefined,
-    env: toStringMap(parsed.env),
+    env: envMap.env,
+    envUnset: envMap.unset,
     frontendServices: toStringMap(parsed["frontend-services"]),
     backendServices: toStringMap(parsed["backend-services"]),
     frontend,

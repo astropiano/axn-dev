@@ -30,6 +30,8 @@ export class ComposeDriver implements ScenarioDriver {
       reposRoot: scenario.path,
       args,
       env: { ...(scenario.env ?? {}), ...(opts.env ?? {}) },
+      unset: scenario.envUnset,
+      overrideUnset: opts.envUnset,
     });
     if (code !== 0) throw new Error(`docker compose up exited with code ${code}`);
   }
@@ -46,6 +48,7 @@ export class ComposeDriver implements ScenarioDriver {
       reposRoot: scenario.path,
       args: ["down"],
       env: scenario.env,
+      unset: scenario.envUnset,
       projectName,
     });
     if (code !== 0) throw new Error(`docker compose down exited with code ${code}`);

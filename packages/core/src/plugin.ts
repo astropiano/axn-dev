@@ -98,10 +98,13 @@ export interface PluginStepExtensionSpec {
 /** A code navigator contributed by a plugin package. The navigator module
  * (see `entry`, default: the plugin entry) exports `navigator` or a default
  * `CodeNavigator`. `extensions` (e.g. `.java`) are the files it serves; omit
- * for every file. */
+ * for every file. `queries` limits the navigation queries it answers (omit:
+ * all). `priority` breaks (extension, query) ties — higher wins, default 0. */
 export interface PluginCodeNavigatorSpec {
   name: string;
   extensions?: string[];
+  queries?: string[];
+  priority?: number;
   entry?: string;
 }
 
@@ -432,6 +435,8 @@ export function pluginCodeNavigators(pkg: PluginPackage): import("./code-navigat
   return (pkg.manifest.codeNavigators ?? []).map((spec) => ({
     name: spec.name,
     extensions: (spec.extensions ?? []).map((e) => e.toLowerCase()),
+    queries: spec.queries as import("./code-navigator.js").NavigationQuery[] | undefined,
+    priority: spec.priority,
     entry: spec.entry ? resolve(pkg.dir, spec.entry) : pluginEntry(pkg),
   }));
 }

@@ -1,0 +1,42 @@
+{
+  "name": "@axn-dev/nav-lsp-core",
+  "version": "0.1.0",
+  "description": "axn-dev code navigation over LSP — shared stdio client and navigator factory for know-nav-lsp-* plugins",
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rimraf dist",
+    "prepublishOnly": "pnpm build"
+  },
+  "peerDependencies": {
+    "@axn-dev/core": "*"
+  },
+  "devDependencies": {
+    "@axn-dev/core": "workspace:*"
+  },
+  "private": false,
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/astropiano/axn-dev.git",
+    "directory": "packages/nav-lsp-core"
+  },
+  "homepage": "https://github.com/astropiano/axn-dev/tree/main/packages/nav-lsp-core#readme",
+  "bugs": "https://github.com/astropiano/axn-dev/issues"
+}

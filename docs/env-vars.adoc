@@ -48,6 +48,22 @@ On top of these, drivers layer `.env` files found in the scenario directory
 `env:` entries from `axn-dev.yaml` act as defaults that explicit flags
 override.
 
+=== Unsetting variables
+
+An `env:` entry with a YAML null value (`~`, `null`, or a bare `NAME:`)
+*removes* the variable from the scenario environment instead of setting it —
+useful to keep an inherited shell var out of compose `${VAR}` interpolation:
+
+[source,yaml]
+----
+env:
+  HTTP_PROXY: ~      # unset — not even an empty value leaks through
+----
+
+Flows do the same via `<var name="X" unset/>` (XML) or a `~`/`null` value in
+`.feature` frontmatter `env:` / `Examples` rows. An unset var resolves to its
+`${X:-default}` default wherever values are expanded.
+
 === Port configuration (example)
 
 Scenario-level ports are just env vars — declared in the scenario's

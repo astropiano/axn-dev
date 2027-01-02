@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import { runCompose } from "@axn-dev/core";
+import { runCompose, mergeEnv } from "@axn-dev/core";
 import { discoverAllProjectScenariosAsync, findScenario as findRepoScenario, scenarioMatches } from "@axn-dev/core";
 import type { ScenarioInfo } from "@axn-dev/core";
 import {
@@ -99,11 +99,11 @@ export async function handleStartScenario(ctx: ServeContext, req: IncomingMessag
 
   const workspace = ctx.discovery.getWorkspaceConfig();
 
-  const composeEnv: Record<string, string> = {
-    ...process.env as Record<string, string>,
-    ...workspace.repoEnv,
-    ...(scenario.env ?? {}),
-  };
+  const composeEnv = mergeEnv(
+    process.env as Record<string, string>,
+    { env: workspace.repoEnv },
+    { env: scenario.env, unset: scenario.envUnset },
+  );
 
   // Single-port scenario handling (same semantics as `axn-dev start`).
   // Non-compose scenarios have no SCENARIO_PORT — `port` maps onto the
@@ -166,11 +166,11 @@ async function performScenarioStart(
   const workspace = ctx.discovery.getWorkspaceConfig();
   const axnConfig = ctx.discovery.getConfig();
 
-  const composeEnv: Record<string, string> = {
-    ...process.env as Record<string, string>,
-    ...workspace.repoEnv,
-    ...(scenario.env ?? {}),
-  };
+  const composeEnv = mergeEnv(
+    process.env as Record<string, string>,
+    { env: workspace.repoEnv },
+    { env: scenario.env, unset: scenario.envUnset },
+  );
   if (opts.scenarioPort !== null) {
     composeEnv.SCENARIO_PORT = String(opts.scenarioPort);
   }
@@ -304,6 +304,7 @@ async function performScenarioStart(
         ...(scenario.env ?? {}),
         ...(downPort !== null ? { SCENARIO_PORT: String(downPort) } : {}),
       },
+      unset: scenario.envUnset,
       projectName: runningProjects.length === 1 ? runningProjects[0] : undefined,
       onOutput,
     });
@@ -352,6 +353,7 @@ async function performScenarioStart(
       ...(opts.scenarioPort !== null ? { SCENARIO_PORT: String(opts.scenarioPort) } : {}),
       ...autoPortEnv,
     },
+    unset: scenario.envUnset,
     onOutput,
   });
 
@@ -493,6 +495,7 @@ export async function handleStopScenario(ctx: ServeContext, req: IncomingMessage
       ...(scenario.env ?? {}),
       ...(scenarioPort !== null ? { SCENARIO_PORT: String(scenarioPort) } : {}),
     },
+    unset: scenario.envUnset,
     projectName: runningProjects.length === 1 ? runningProjects[0] : undefined,
   });
 
