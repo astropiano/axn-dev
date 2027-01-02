@@ -1,6 +1,6 @@
 {
   "name": "@axn-dev/know-nav-lsp-ts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "axn-dev code navigator: TypeScript/JavaScript via typescript-language-server (LSP)",
   "type": "module",
   "exports": {
@@ -20,8 +20,18 @@
     "codeNavigators": [
       {
         "name": "lsp-ts",
-        "extensions": [".ts", ".tsx", ".js", ".jsx"],
-        "queries": ["callers", "callees", "implementations", "references"],
+        "extensions": [
+          ".ts",
+          ".tsx",
+          ".js",
+          ".jsx"
+        ],
+        "queries": [
+          "callers",
+          "callees",
+          "implementations",
+          "references"
+        ],
         "priority": -10
       }
     ]
